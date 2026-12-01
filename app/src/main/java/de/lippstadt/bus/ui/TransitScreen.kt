@@ -258,7 +258,10 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
 
             SearchCard(vm = vm, onVoice = { startVoice() })
 
-            FavoritesCard(vm)
+            // Favoriten nur in Berlin – in Lippstadt nicht benötigt
+            val inBerlin = (vm.userLocation?.city?.ifBlank { null } ?: vm.gpsCity).orEmpty()
+                .contains("Berlin", ignoreCase = true)
+            if (inBerlin) FavoritesCard(vm)
 
             val loc = vm.userLocation
             if (place != null && loc != null) {
