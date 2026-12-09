@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orangefarbener Standort-Pin mit Bus, violetter Bodenschatten (App-Farben) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#9B6BFF" android:pathData="M44,84.5a10,2.5 0,1 0,20 0a10,2.5 0,1 0,-20 0z"/>
+    <path android:fillColor="#F7A43B" android:pathData="M54,82L36.59,59.44A22,22 0,1 1,71.41 59.44Z"/>
+    <path android:fillColor="#1B2130" android:pathData="M46,31h16a4,4 0,0 1,4 4v16a4,4 0,0 1,-4 4h-16a4,4 0,0 1,-4 -4v-16a4,4 0,0 1,4 -4z"/>
+    <path android:fillColor="#1B2130" android:pathData="M45,53h4v6h-4zM59,53h4v6h-4z"/>
+    <path android:fillColor="#F7A43B" android:pathData="M46.5,35h15a1.5,1.5 0,0 1,1.5 1.5v7a1.5,1.5 0,0 1,-1.5 1.5h-15a1.5,1.5 0,0 1,-1.5 -1.5v-7a1.5,1.5 0,0 1,1.5 -1.5z"/>
+    <path android:fillColor="#F7A43B" android:pathData="M45.5,50.5a2,2 0,1 0,4 0a2,2 0,1 0,-4 0zM58.5,50.5a2,2 0,1 0,4 0a2,2 0,1 0,-4 0zM51,49.5h6v2h-6z"/>
+</vector>
