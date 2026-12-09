@@ -368,15 +368,36 @@ private fun String.collapseSpaces() = replace(Regex("\\s{2,}"), " ").trim()
 // ---------------------------------------------------------------- Ziel
 
 private val FROM_TO = Regex("\\b(?:von|ab)\\s+.+?\\s+(?:in\\s+richtung|richtung|nach|zum|zur|zu)\\s+(.+)$", RegexOption.IGNORE_CASE)
-private val TO = Regex("\\b(?:in\\s+richtung|richtung|nach|zum|zur|zu)\\s+(.+)$", RegexOption.IGNORE_CASE)
+private val TO = Regex("\\b(?:in\\s+richtung|richtung|nach|zum|zur|zu|ins)\\s+(.+)$", RegexOption.IGNORE_CASE)
 private val LEADING_FILLER = Regex(
-    "^(wie\\s+komme\\s+ich\\s+|wo\\s+ist\\s+(?:hier\\s+)?(?:die\\s+|der\\s+|das\\s+|ein\\s+|eine\\s+)?|" +
+    "^(ich\\s+(?:möchte|moechte|will|muss|würde|wuerde|wollte)\\s+(?:gerne?\\s+)?|" +
+        "wie\\s+(?:komme|kommt|kann)\\s+(?:ich|man)\\s+|wie\\s+ich\\s+|kannst\\s+du\\s+mir\\s+sagen,?\\s+|sag\\s+mir,?\\s+|" +
+        "am\\s+besten\\s+|bitte\\s+|gerne?\\s+|hallo,?\\s+|hey,?\\s+|" +
+        "wie\\s+komme\\s+ich\\s+|wo\\s+ist\\s+(?:hier\\s+)?(?:die\\s+|der\\s+|das\\s+|ein\\s+|eine\\s+)?|" +
         "wo\\s+gibt\\s+es\\s+(?:hier\\s+)?|zeig\\s+mir\\s+|suche\\s+|ich\\s+suche\\s+|bring\\s+mich\\s+|" +
         "wann\\s+fährt\\s+|wann\\s+faehrt\\s+|fährt\\s+|faehrt\\s+|der\\s+|die\\s+|das\\s+|ein\\s+|eine\\s+|" +
         "nächster\\s+|naechster\\s+|nächste\\s+|naechste\\s+|nächsten\\s+|naechsten\\s+|" +
         "mit\\s+dem\\s+|mit\\s+der\\s+|bus\\s+|zug\\s+|bahn\\s+|s-bahn\\s+|sbahn\\s+)+",
     RegexOption.IGNORE_CASE
 )
+/** Angehängte Füllwörter: "nach Lippstadt fahren", "zum Rathaus, bitte", "zum Markt hinkommen". */
+private val TRAILING_FILLER = Regex(
+    "(?:[,\\s]+(?:bitte|danke|jetzt|sofort|schnell|hin|hinkommen|hinfahren|hingehen|fahren|kommen|komme|gehen|" +
+        "gelangen|laufen|reisen|möchte|moechte|will|muss|kann|soll))+$",
+    RegexOption.IGNORE_CASE
+)
+
+/** "Haltestelle Rathaus" -> "Rathaus" (gezielte Haltestelle statt "nächste Haltestelle"). */
+private val NAMED_STOP = Regex(
+    "^(?:bus)?(?:haltestelle|halt|busstop)\\s+(?!(?:am|an|beim|bei|in|im|nahe|neben|hier|der|dem|mir|umgebung)\\b)(.+)$",
+    RegexOption.IGNORE_CASE
+)
+
+private fun cleanDestination(raw: String): String {
+    val d = cleanPlaceArticle(raw.replace(LEADING_FILLER, "").replace(TRAILING_FILLER, "").trim().trimEnd(','))
+    return NAMED_STOP.find(d)?.groupValues?.get(1)?.trim() ?: d
+}
+
 private val ANCHOR = Regex(
     "^(?:am|an\\s+der|an\\s+dem|beim|bei\\s+der|bei\\s+dem|bei|in|nahe|neben)\\s+(.+)$",
     RegexOption.IGNORE_CASE
@@ -393,14 +414,14 @@ private fun detectMode(lower: String): Pair<String?, String?> = when {
 
 private fun extractDestinationPhrase(text: String): String {
     FROM_TO.find(text)?.let { m ->
-        val d = cleanPlaceArticle(m.groupValues[1])
+        val d = cleanDestination(m.groupValues[1])
         if (d.isNotBlank()) return d
     }
     TO.find(text)?.let { m ->
-        val d = cleanPlaceArticle(m.groupValues[1].replace(LEADING_FILLER, ""))
+        val d = cleanDestination(m.groupValues[1])
         if (d.isNotBlank()) return d
     }
-    val stripped = cleanPlaceArticle(text.replace(LEADING_FILLER, ""))
+    val stripped = cleanDestination(text)
     return stripped.ifBlank { text }
 }
 
