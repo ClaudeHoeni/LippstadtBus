@@ -156,4 +156,24 @@ class TransitRequestParserTest {
     fun hairdresserIsPoi() {
         assertEquals("Friseur", parse("friseur").poiCategory?.label)
     }
+
+    @Test
+    fun ignoresFillerPhrases() {
+        assertEquals("Lippstadt", parse("Ich möchte nach Lippstadt").destination)
+        assertEquals("Rathaus", parse("zum Rathaus").destination)
+        assertEquals("Lippstadt", parse("Wie komme ich am besten nach Lippstadt").destination)
+        assertEquals("Bad Waldliesborn", parse("Ich möchte nach Bad Waldliesborn fahren").destination)
+        assertEquals("Rathaus", parse("Ich will zum Rathaus, bitte").destination)
+        assertEquals("Erwitte", parse("Kannst du mir sagen, wie ich nach Erwitte komme?").destination)
+        assertEquals("Lange Straße", parse("Ich muss zur Lange Straße").destination)
+    }
+
+    @Test
+    fun namedStopIsNotNearestStopSearch() {
+        val p = parse("Ich möchte zur Haltestelle Lippstadt Rathaus")
+        assertNull(p.poiCategory)
+        assertEquals("Lippstadt Rathaus", p.destination)
+        assertTrue(parse("Ich möchte zur nächsten Haltestelle").poiCategory!!.isTransitStopSearch)
+        assertTrue(parse("Haltestelle in der Nähe").poiCategory!!.isTransitStopSearch)
+    }
 }
