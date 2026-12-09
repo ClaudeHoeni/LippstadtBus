@@ -58,13 +58,16 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         const val GPS_IDLE_MS = 2 * 60_000L
         const val FAVORITE_SLOTS = 4
         val SEARCH_RADII_KM = listOf(5, 10, 15)
+        const val READY_HINT = "Drück das Mikrofon und sag, wo Du hinwillst."
     }
 
     private val ctx get() = getApplication<Application>()
 
     var query by mutableStateOf("")
-    var status by mutableStateOf("Bereit. Ziel, Haltestelle, Arzt oder Bäckerei sagen.")
+    var status by mutableStateOf(READY_HINT)
         private set
+    /** Startzustand: großer, heller Hinweis statt grauer Statuszeile. */
+    val showReadyHint get() = status == READY_HINT
     var isLoading by mutableStateOf(false)
         private set
     var isListening by mutableStateOf(false)
