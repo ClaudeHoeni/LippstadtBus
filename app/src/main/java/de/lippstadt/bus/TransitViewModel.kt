@@ -58,6 +58,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         const val GPS_IDLE_MS = 2 * 60_000L
         const val FAVORITE_SLOTS = 4
         val SEARCH_RADII_KM = listOf(5, 10, 15)
+        const val LISTEN_HINT = "Wohin willst du?"
         const val READY_HINT = "Drück das Mikrofon und sag, wo Du hinwillst."
     }
 
@@ -67,7 +68,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf(READY_HINT)
         private set
     /** Startzustand: großer, heller Hinweis statt grauer Statuszeile. */
-    val showReadyHint get() = status == READY_HINT
+    val showReadyHint get() = status == READY_HINT || status == LISTEN_HINT
     var isLoading by mutableStateOf(false)
         private set
     var isListening by mutableStateOf(false)
@@ -261,7 +262,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         rec.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 isListening = true
-                status = "Höre zu … Ziel oder Wunsch nennen."
+                status = LISTEN_HINT
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
