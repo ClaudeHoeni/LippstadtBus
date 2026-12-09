@@ -568,7 +568,7 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
             LoadingRow(vm.status)
         } else if (vm.showReadyHint) {
             Text(
-                "🎤 " + vm.status,
+                vm.status,
                 fontSize = 20.sp,
                 lineHeight = 26.sp,
                 fontWeight = FontWeight.SemiBold,
