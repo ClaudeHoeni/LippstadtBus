@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -56,8 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -520,6 +523,7 @@ private fun Header(city: String?, gpsActive: Boolean, isLocating: Boolean, hasFi
 private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
     val focus = LocalFocusManager.current
     var showRecent by remember { mutableStateOf(false) }
+    var fieldWidthPx by remember { mutableStateOf(0) }
     ActionCard(
         onCircleClick = onVoice,
         circleContentDescription = if (vm.isListening) "Zuhören beenden" else "Ziel sprechen",
@@ -528,6 +532,7 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
     ) {
         SectionLabel("Wohin?")
         VSpace(10.dp)
+        Box {
         OutlinedTextField(
             value = vm.query,
             // Früher wurde hier bei jedem Tastendruck getrimmt – Leerzeichen ließen sich nicht tippen.
@@ -546,33 +551,14 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
                         )
                     }
                     if (vm.recentSearches.isNotEmpty()) {
-                        Box {
-                            Text(
-                                "▾",
-                                color = AppColors.TextMuted,
-                                fontSize = 22.sp,
-                                modifier = Modifier
-                                    .clickable(onClickLabel = "Letzte Suchen anzeigen") { showRecent = true }
-                                    .padding(10.dp)
-                            )
-                            DropdownMenu(
-                                expanded = showRecent,
-                                onDismissRequest = { showRecent = false },
-                                modifier = Modifier.background(AppColors.Card)
-                            ) {
-                                vm.recentSearches.forEach { recent ->
-                                    DropdownMenuItem(
-                                        text = { Text(recent, color = AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        onClick = {
-                                            showRecent = false
-                                            focus.clearFocus()
-                                            vm.query = recent
-                                            vm.search(recent)
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            "▾",
+                            color = AppColors.TextMuted,
+                            fontSize = 22.sp,
+                            modifier = Modifier
+                                .clickable(onClickLabel = "Letzte Suchen anzeigen") { showRecent = true }
+                                .padding(10.dp)
+                        )
                     }
                 }
             },
@@ -595,8 +581,37 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
             // Neues Antippen des Feldes löscht die alte Eingabe (vorher musste man Zeichen einzeln löschen)
             modifier = Modifier
                 .fillMaxWidth()
+                .onSizeChanged { fieldWidthPx = it.width }
                 .onFocusChanged { if (it.isFocused) vm.query = "" }
         )
+        // Linksbündig unter dem Suchfeld, gleiche Breite, Einträge mit Trennlinien
+        DropdownMenu(
+            expanded = showRecent,
+            onDismissRequest = { showRecent = false },
+            modifier = Modifier
+                .width(with(LocalDensity.current) { fieldWidthPx.toDp() })
+                .background(AppColors.Card)
+        ) {
+            Text(
+                "Letzte Suchen",
+                style = MaterialTheme.typography.labelMedium,
+                color = AppColors.TextMuted,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            vm.recentSearches.forEach { recent ->
+                HorizontalDivider(color = AppColors.Outline)
+                DropdownMenuItem(
+                    text = { Text("🕘  $recent", color = AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = {
+                        showRecent = false
+                        focus.clearFocus()
+                        vm.query = recent
+                        vm.search(recent)
+                    }
+                )
+            }
+        }
+        }
         VSpace(10.dp)
         if (vm.isLoading) {
             LoadingRow(vm.status)
