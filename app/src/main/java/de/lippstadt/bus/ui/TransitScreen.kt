@@ -317,7 +317,8 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                         SelectableRow(
                             selected = idx == vm.selectedConnection,
                             title = c.summaryLines,
-                            subtitle = "an ${c.finalArrivalTime} · ${c.totalDurationMinutes} Min · ${transferLabel(c)}",
+                            subtitle = "an ${c.finalArrivalTime} · ${c.totalDurationMinutes} Min · " +
+                                if (c.transfersCount > 0) "⇄ ${transferLabel(c).uppercase()}" else transferLabel(c),
                             trailing = c.firstDepartureTime + delay,
                             onClick = { vm.selectConnection(idx) },
                             accent = if (c.firstDelayMinutes > 2) AppColors.Pink else AppColors.Orange
@@ -774,9 +775,13 @@ private fun ConnectionCard(
         val subtitle = if (conn.isWalkOnly) {
             "${formatDistance(conn.totalWalkMeters)} · ca. ${conn.totalDurationMinutes} Min · an ${conn.finalArrivalTime}"
         } else {
-            "an ${conn.finalArrivalTime} · ${conn.totalDurationMinutes} Min · ${transferLabel(conn)}"
+            "an ${conn.finalArrivalTime} · ${conn.totalDurationMinutes} Min"
         }
         Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = AppColors.TextMuted)
+        if (!conn.isWalkOnly) {
+            VSpace(8.dp)
+            TransferBanner(conn)
+        }
         if (conn.firstDelayMinutes > 0) {
             Text(
                 "+${conn.firstDelayMinutes} Min Verspätung",
@@ -785,7 +790,7 @@ private fun ConnectionCard(
                 fontWeight = FontWeight.Bold
             )
         }
-        buildTransferOrWalkWarningText(conn)?.let {
+        buildTransferOrWalkWarningText(conn)?.takeIf { "Fußweg" in it }?.let {
             VSpace(4.dp)
             Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Violet)
         }
@@ -819,6 +824,44 @@ private fun ConnectionCard(
     }
 }
 
+/** Große, auffällige Umstiegs-Anzeige direkt unter der Abfahrt. */
+@Composable
+private fun TransferBanner(conn: TransitConnection) {
+    val transfers = conn.legs.filter { it.isTransfer }
+    val count = maxOf(conn.transfersCount, transfers.size)
+    if (count == 0) {
+        Text(
+            "✓ DIREKT – ohne Umstieg",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = AppColors.Success
+        )
+        return
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppColors.Pink)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(
+            "⇄ ${transferLabel(conn).uppercase()}",
+            fontSize = 22.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White
+        )
+        transfers.forEach { t ->
+            Text(
+                "an ${t.fromStop} · ${t.durationMinutes} Min",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
 @Composable
 private fun LegTimeline(
     conn: TransitConnection,
@@ -837,14 +880,27 @@ private fun LegTimeline(
             TimelineRow(color = color, showLine = true) {
                 when {
                     leg.isTransfer -> {
-                        Text(
-                            "Umstieg an ${leg.fromStop}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AppColors.Pink,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val walk = if (leg.distanceMeters > 0) " · ${leg.distanceMeters} m Fußweg" else ""
-                        Text("${leg.durationMinutes} Min Übergang$walk", style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AppColors.Pink)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                "⇄ UMSTIEG an ${leg.fromStop}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            val walk = if (leg.distanceMeters > 0) " · ${leg.distanceMeters} m Fußweg" else ""
+                            Text(
+                                "${leg.durationMinutes} Min Übergang$walk",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
                     leg.isWalk -> {
                         Text(
