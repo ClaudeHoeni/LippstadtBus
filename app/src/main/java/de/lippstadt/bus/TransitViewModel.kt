@@ -58,6 +58,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         const val GPS_IDLE_MS = 2 * 60_000L
         const val FAVORITE_SLOTS = 4
         val SEARCH_RADII_KM = listOf(5, 10, 15)
+        const val RECENT_SEARCHES = 5
         const val LISTEN_HINT = "Wohin willst du?"
         const val READY_HINT = "Drück das Mikrofon und sag, wo Du hinwillst."
     }
@@ -462,6 +463,22 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         return (local ?: TransitApi.reverseCityName(lat, lon))?.let { sanitizeTranscriptWords(it) }
     }
 
+    // ------------------------------------------------------------ Letzte Suchen (max. 5, lokal gespeichert)
+
+    var recentSearches by mutableStateOf(loadRecent())
+        private set
+
+    private fun loadRecent(): List<String> = runCatching {
+        val a = org.json.JSONArray(prefs.getString("recent_searches", "[]"))
+        (0 until a.length()).map { a.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun rememberSearch(text: String) {
+        val list = (listOf(text) + recentSearches.filterNot { it.equals(text, ignoreCase = true) }).take(RECENT_SEARCHES)
+        prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
+        recentSearches = list
+    }
+
     // ------------------------------------------------------------ Suche
 
     /** Letzte Suche ohne Treffer – kann mit größerem Radius wiederholt werden. */
@@ -493,6 +510,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         stopSpeaking()
+        rememberSearch(raw.trim())
         val parsed = parseNaturalTransitRequest(raw)
         val destText = sanitizeTranscriptWords(parsed.destination)
         query = destText

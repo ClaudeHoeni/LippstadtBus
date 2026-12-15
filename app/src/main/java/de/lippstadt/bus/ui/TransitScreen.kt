@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -517,6 +519,7 @@ private fun Header(city: String?, gpsActive: Boolean, isLocating: Boolean, hasFi
 @Composable
 private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
     val focus = LocalFocusManager.current
+    var showRecent by remember { mutableStateOf(false) }
     ActionCard(
         onCircleClick = onVoice,
         circleContentDescription = if (vm.isListening) "Zuhören beenden" else "Ziel sprechen",
@@ -531,15 +534,46 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
             onValueChange = { vm.query = it },
             placeholder = { Text("Ziel, Haltestelle, Bäckerei …", color = AppColors.TextMuted) },
             trailingIcon = {
-                if (vm.query.isNotEmpty()) {
-                    Text(
-                        "✕",
-                        color = AppColors.TextMuted,
-                        fontSize = 18.sp,
-                        modifier = Modifier
-                            .clickable(onClickLabel = "Eingabe löschen") { vm.query = "" }
-                            .padding(10.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (vm.query.isNotEmpty()) {
+                        Text(
+                            "✕",
+                            color = AppColors.TextMuted,
+                            fontSize = 18.sp,
+                            modifier = Modifier
+                                .clickable(onClickLabel = "Eingabe löschen") { vm.query = "" }
+                                .padding(10.dp)
+                        )
+                    }
+                    if (vm.recentSearches.isNotEmpty()) {
+                        Box {
+                            Text(
+                                "▾",
+                                color = AppColors.TextMuted,
+                                fontSize = 22.sp,
+                                modifier = Modifier
+                                    .clickable(onClickLabel = "Letzte Suchen anzeigen") { showRecent = true }
+                                    .padding(10.dp)
+                            )
+                            DropdownMenu(
+                                expanded = showRecent,
+                                onDismissRequest = { showRecent = false },
+                                modifier = Modifier.background(AppColors.Card)
+                            ) {
+                                vm.recentSearches.forEach { recent ->
+                                    DropdownMenuItem(
+                                        text = { Text(recent, color = AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        onClick = {
+                                            showRecent = false
+                                            focus.clearFocus()
+                                            vm.query = recent
+                                            vm.search(recent)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             singleLine = true,
