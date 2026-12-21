@@ -114,7 +114,6 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
     private var activeMode: String? = null
     private var activeTimeMillis: Long? = null
-    private var isPoiResult = false
 
     private val fusedLocation = LocationServices.getFusedLocationProviderClient(app)
 
@@ -179,7 +178,6 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
             activeMode = null
             activeTimeMillis = null
             timeLabel = null
-            isPoiResult = false
             try {
                 status = "Ermittle Standort …"
                 val loc = locate()
@@ -187,7 +185,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                     status = "GPS-Standort nicht verfügbar."
                     return@launch
                 }
-                if (distanceMeters(loc.lat, loc.lon, fav.lat, fav.lon) <= 1_000) showWalkTo(loc, fav) else loadRoute(loc, fav)
+                loadRoute(loc, fav)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -569,15 +567,13 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                         return@launch
                     }
                     places = sorted
-                    isPoiResult = true
-                    showPlace(loc, sorted.first())
+                    loadRoute(loc, sorted.first())
                 } else {
                     if (parsed.isStreet) {
                         status = "Suche Straße „$destText“ …"
                         val streets = TransitApi.searchStreets(destText, loc.lat, loc.lon, city, radiusMeters = maxOf(10, radiusKm) * 1000)
                         if (streets.isNotEmpty()) {
                             places = streets
-                            isPoiResult = false
                             if (streets.size == 1) {
                                 loadRoute(loc, streets.first())
                             } else {
@@ -597,7 +593,6 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                         return@launch
                     }
                     places = candidates
-                    isPoiResult = false
                     loadRoute(loc, candidates.first())
                 }
             } catch (e: CancellationException) {
@@ -608,18 +603,6 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                 isLoading = false
             }
         }
-    }
-
-    /** Nahe Orte (≤ 1 km) als Fußweg, weiter entfernte mit ÖPNV-Verbindung. */
-    private suspend fun showPlace(loc: UserLocation, dest: GeoCandidate) {
-        if (distanceMeters(loc.lat, loc.lon, dest.lat, dest.lon) <= 1_000) showWalkTo(loc, dest) else loadRoute(loc, dest)
-    }
-
-    private fun showWalkTo(loc: UserLocation, dest: GeoCandidate) {
-        val conn = MotisPlanParser.directWalk(loc.lat, loc.lon, dest.fullDisplay, dest.lat, dest.lon, System.currentTimeMillis())
-        connections = listOf(conn)
-        selectedConnection = 0
-        status = "${dest.name} · ${conn.totalWalkMeters} m zu Fuß"
     }
 
     private suspend fun loadRoute(loc: UserLocation, dest: GeoCandidate) {
@@ -746,7 +729,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             isLoading = true
             try {
-                if (isPoiResult) showPlace(loc, dest) else loadRoute(loc, dest)
+                loadRoute(loc, dest)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -373,7 +373,9 @@ object TransitApi {
             "&time=${enc(iso)}&arriveBy=false&maxPreTransitTime=1800&maxPostTransitTime=1800" +
             "&numItineraries=10$modes"
 
-        val list = MotisPlanParser.parse(httpGet(url, timeoutMs = 15_000), destName, destLat, destLon, ref)
+        val parsed = MotisPlanParser.parse(httpGet(url, timeoutMs = 15_000), destName, destLat, destLon, ref)
+        // Ausdrücklich gewünschtes Verkehrsmittel: Fußweg nur, wenn es sonst nichts gibt.
+        val list = if (preferredMode == null) parsed else parsed.filter { !it.isWalkOnly }.ifEmpty { parsed }
         list.ifEmpty { listOf(MotisPlanParser.directWalk(startLat, startLon, destName, destLat, destLon, ref)) }
     }
 

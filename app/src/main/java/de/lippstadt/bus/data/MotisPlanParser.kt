@@ -20,7 +20,11 @@ object MotisPlanParser {
         zone: ZoneId = ZoneId.systemDefault()
     ): List<TransitConnection> {
         val root = JSONObject(json)
-        val itineraries = root.optJSONArray("itineraries") ?: return emptyList()
+        // "direct" = reiner Fußweg durch die Straßen, "itineraries" = ÖPNV. Beide vergleichen.
+        val itineraries = org.json.JSONArray()
+        listOf("direct", "itineraries").forEach { key ->
+            root.optJSONArray(key)?.let { arr -> for (k in 0 until arr.length()) itineraries.put(arr.opt(k)) }
+        }
         val minAllowedDeparture = referenceMillis - 60_000L
         val result = mutableListOf<TransitConnection>()
 
@@ -198,11 +202,14 @@ object MotisPlanParser {
         return if (a != null && b != null) maxOf(1, minutesBetween(a, b)) else 1
     }
 
-    /** Früheste Ankunft zuerst; bei < 5 Min. Unterschied: weniger Umstiege, dann weniger Fußweg. */
+    /**
+     * Früheste Ankunft zuerst; bei < 5 Min. Unterschied: weniger Umstiege, dann weniger Fußweg.
+     * Reiner Fußweg gegen ÖPNV: immer strikt nach Ankunft.
+     */
     fun sortConnections(list: List<TransitConnection>): List<TransitConnection> =
         list.sortedWith { a, b ->
             val arrDiffMins = (a.arrivalMillis - b.arrivalMillis) / 60_000L
-            if (kotlin.math.abs(arrDiffMins) >= 5) {
+            if (kotlin.math.abs(arrDiffMins) >= 5 || a.isWalkOnly != b.isWalkOnly) {
                 a.arrivalMillis.compareTo(b.arrivalMillis)
             } else {
                 val t = a.transfersCount.compareTo(b.transfersCount)

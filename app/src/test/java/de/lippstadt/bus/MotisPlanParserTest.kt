@@ -74,6 +74,27 @@ class MotisPlanParserTest {
     }
 
     @Test
+    fun directWalkCompetesWithBusByArrival() {
+        fun plan(walkEnd: String) = """
+        {"direct":[{"duration":780,"legs":[
+          {"mode":"WALK","duration":780,"distance":950,"from":{"name":"START","lat":52.47,"lon":13.38},
+           "to":{"name":"END","lat":52.46,"lon":13.37},
+           "startTime":"2026-11-23T08:00:00Z","endTime":"$walkEnd"}]}],
+         "itineraries":[{"duration":540,"legs":[
+          {"mode":"BUS","routeShortName":"140","headsign":"X","from":{"name":"S Tempelhof"},"to":{"name":"END"},
+           "startTime":"2026-11-23T08:03:00Z","endTime":"2026-11-23T08:09:00Z"}]}]}
+        """.trimIndent()
+        // Bus kommt 4 Min früher an → Bus oben
+        val a = MotisPlanParser.parse(plan("2026-11-23T08:13:00Z"), "Ziel", 52.46, 13.37, ref, berlin)
+        assertEquals(2, a.size)
+        assertFalse(a.first().isWalkOnly)
+        // Fußweg kommt 2 Min früher an → Fußweg oben (auch bei < 5 Min Unterschied)
+        val b = MotisPlanParser.parse(plan("2026-11-23T08:07:00Z"), "Ziel", 52.46, 13.37, ref, berlin)
+        assertTrue(b.first().isWalkOnly)
+        assertEquals(950, b.first().totalWalkMeters)
+    }
+
+    @Test
     fun haversineDistance() {
         val d = distanceMeters(51.6717, 8.3447, 51.7189, 8.7575) // Lippstadt → Paderborn
         assertTrue(d in 28_000.0..30_000.0)
