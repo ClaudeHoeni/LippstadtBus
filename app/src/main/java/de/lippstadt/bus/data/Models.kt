@@ -6,7 +6,9 @@ data class GeoCandidate(
     val lat: Double,
     val lon: Double,
     val isStop: Boolean = false,
-    val isStreet: Boolean = false
+    val isStreet: Boolean = false,
+    /** Stadt laut Kartendaten (nicht Dorf, Ortsteil oder Firma). */
+    val isTown: Boolean = false
 ) {
     val fullDisplay: String
         get() = if (areaLabel.isNotBlank() && !name.contains(areaLabel, ignoreCase = true)) {

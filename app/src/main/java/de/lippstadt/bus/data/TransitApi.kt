@@ -341,7 +341,8 @@ object TransitApi {
                 lat = lat,
                 lon = lon,
                 isStop = type == "STOP",
-                isStreet = type == "ADDRESS"
+                isStreet = type == "ADDRESS",
+                isTown = obj.optString("category").let { it == "town" || it.startsWith("place_") }
             )
         }
     }
