@@ -77,6 +77,7 @@ import de.lippstadt.bus.data.bearingDegrees
 import de.lippstadt.bus.data.buildLegAnnouncement
 import de.lippstadt.bus.data.buildTransferOrWalkWarningText
 import de.lippstadt.bus.data.distanceMeters
+import de.lippstadt.bus.data.firstStepText
 import de.lippstadt.bus.data.formatDistance
 import de.lippstadt.bus.data.transferLabel
 import kotlin.math.abs
@@ -797,6 +798,10 @@ private fun ConnectionCard(
 
         if (conn.legs.any { it.path.size > 1 }) {
             VSpace(12.dp)
+            firstStepText(conn.legs)?.let {
+                Text("⬆ $it", style = MaterialTheme.typography.titleMedium, color = AppColors.Text)
+                VSpace(8.dp)
+            }
             RouteMiniMap(conn.legs, onClick = onOpenRouteMap)
         }
 

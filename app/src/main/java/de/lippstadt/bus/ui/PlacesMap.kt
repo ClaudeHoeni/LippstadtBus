@@ -1,7 +1,12 @@
 package de.lippstadt.bus.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +74,28 @@ private fun dotIcon(color: Int, sizePx: Int, strokeColor: Int) = GradientDrawabl
     setSize(sizePx, sizePx)
 }
 
+/** Pfeil nach oben. Die Wegkarte ist so gedreht, dass oben die erste Gehrichtung liegt. */
+private fun arrowIcon(context: Context, sizePx: Int): BitmapDrawable {
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val s = sizePx.toFloat()
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    Canvas(bitmap).apply {
+        paint.color = android.graphics.Color.WHITE
+        drawCircle(s / 2, s / 2, s / 2, paint)
+        paint.color = AppColors.Orange.toArgb()
+        drawCircle(s / 2, s / 2, s * 0.44f, paint)
+        paint.color = AppColors.Background.toArgb()
+        drawPath(Path().apply {
+            moveTo(s * 0.5f, s * 0.16f)
+            lineTo(s * 0.74f, s * 0.74f)
+            lineTo(s * 0.5f, s * 0.61f)
+            lineTo(s * 0.26f, s * 0.74f)
+            close()
+        }, paint)
+    }
+    return BitmapDrawable(context.resources, bitmap)
+}
+
 private fun createMapView(context: Context): MapView {
     Configuration.getInstance().apply {
         userAgentValue = context.packageName
@@ -96,15 +123,15 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>) {
         })
     }
     val stops = paths.map { it.second.first() } + listOfNotNull(paths.lastOrNull()?.second?.last())
-    stops.forEachIndexed { idx, gp ->
-        val (color, size) = when (idx) {
-            0 -> AppColors.Success to 16
-            stops.lastIndex -> AppColors.Pink to 18
-            else -> AppColors.Orange to 12
-        }
+    // Start zuletzt, damit der Richtungspfeil nicht verdeckt wird
+    stops.withIndex().reversed().forEach { (idx, gp) ->
         overlays.add(Marker(this).apply {
             position = gp
-            icon = dotIcon(color.toArgb(), (size * density).toInt(), android.graphics.Color.WHITE)
+            icon = when (idx) {
+                0 -> arrowIcon(context, (34 * density).toInt())
+                stops.lastIndex -> dotIcon(AppColors.Pink.toArgb(), (18 * density).toInt(), android.graphics.Color.WHITE)
+                else -> dotIcon(AppColors.Orange.toArgb(), (12 * density).toInt(), android.graphics.Color.WHITE)
+            }
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setInfoWindow(null)
         })

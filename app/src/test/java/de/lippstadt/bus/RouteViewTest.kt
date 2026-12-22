@@ -1,5 +1,7 @@
 package de.lippstadt.bus
 
+import de.lippstadt.bus.data.RouteLegInfo
+import de.lippstadt.bus.data.firstStepText
 import de.lippstadt.bus.data.headingUpView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -24,6 +26,25 @@ class RouteViewTest {
         val v = headingUpView(listOf(52.0 to 13.0, 51.999 to 13.0, 51.999 to 12.9), 400, 200)!!
         assertEquals(180f, v.bearing, 1f)
         assertEquals(12.95, v.lon, 1e-4)
+    }
+
+    @Test
+    fun firstStepNamesDirectionAndStop() {
+        val walk = RouteLegInfo(
+            isWalk = true, isTransfer = false, lineName = "Fußweg", direction = "",
+            fromStop = "Aktueller Standort", toStop = "S Tempelhof",
+            fromLat = 52.0, fromLon = 13.0, toLat = 51.99, toLon = 13.0,
+            startTime = "08:00", endTime = "08:04", delayMinutes = 0, durationMinutes = 4, distanceMeters = 320
+        )
+        assertEquals("Zuerst Richtung Süden gehen: 320 m bis S Tempelhof", firstStepText(listOf(walk)))
+        // 350° rundet auf Norden, nicht über das Listenende hinaus
+        assertEquals(
+            "Zuerst Richtung Norden gehen: 320 m bis S Tempelhof",
+            firstStepText(listOf(walk.copy(toLat = 52.01, toLon = 12.997)))
+        )
+        val bus = walk.copy(isWalk = false, lineName = "S41", direction = "Ringbahn")
+        assertEquals("Hier einsteigen: S41 → Ringbahn", firstStepText(listOf(bus)))
+        assertNull(firstStepText(emptyList()))
     }
 
     @Test

@@ -9,14 +9,33 @@ data class RouteView(val lat: Double, val lon: Double, val bearing: Float, val m
 private const val METERS_PER_DEGREE = 111_195.0
 
 /**
- * Ausschnitt, in dem [path] ganz auf [widthPx] × [heightPx] passt und die Richtung oben liegt,
- * in die man zuerst gehen muss. Gemessen wird erst nach [headingMeters], weil der Weg oft mit einem
+ * Richtung, in die man zuerst gehen muss. Gemessen wird erst nach 50 m, weil der Weg oft mit einem
  * winzigen Haken aus dem Haus beginnt.
  */
-fun headingUpView(path: List<Pair<Double, Double>>, widthPx: Int, heightPx: Int, headingMeters: Double = 50.0): RouteView? {
+private fun firstBearing(path: List<Pair<Double, Double>>): Float? {
     val (lat0, lon0) = path.firstOrNull() ?: return null
-    val ahead = path.firstOrNull { distanceMeters(lat0, lon0, it.first, it.second) >= headingMeters } ?: path.last()
-    val bearing = bearingDegrees(lat0, lon0, ahead.first, ahead.second)
+    val ahead = path.firstOrNull { distanceMeters(lat0, lon0, it.first, it.second) >= 50.0 } ?: path.last()
+    return bearingDegrees(lat0, lon0, ahead.first, ahead.second)
+}
+
+private val DIRECTIONS =
+    listOf("Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen", "Nordwesten")
+
+/** Schriftzug zur Karte: wohin man zuerst gehen (oder womit man zuerst fahren) muss. */
+fun firstStepText(legs: List<RouteLegInfo>): String? {
+    val first = legs.firstOrNull() ?: return null
+    if (!first.isWalk) return "Hier einsteigen: ${first.lineName} → ${first.direction}"
+    val direction = firstBearing(first.path)?.let { "Richtung ${DIRECTIONS[Math.round(it / 45f) % 8]} " }.orEmpty()
+    return "Zuerst ${direction}gehen: ${formatDistance(first.distanceMeters)} bis ${first.toStop}"
+}
+
+/**
+ * Ausschnitt, in dem [path] ganz auf [widthPx] × [heightPx] passt und die Richtung oben liegt,
+ * in die man zuerst gehen muss.
+ */
+fun headingUpView(path: List<Pair<Double, Double>>, widthPx: Int, heightPx: Int): RouteView? {
+    val (lat0, lon0) = path.firstOrNull() ?: return null
+    val bearing = firstBearing(path) ?: return null
 
     // Punkte in Metern um den Start, so gedreht, dass "bearing" nach oben (+y) zeigt
     val rad = Math.toRadians(bearing.toDouble())
