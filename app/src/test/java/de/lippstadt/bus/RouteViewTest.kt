@@ -1,52 +1,69 @@
 package de.lippstadt.bus
 
 import de.lippstadt.bus.data.RouteLegInfo
+import de.lippstadt.bus.data.directionName
+import de.lippstadt.bus.data.distanceMeters
 import de.lippstadt.bus.data.firstStepText
-import de.lippstadt.bus.data.headingUpView
+import de.lippstadt.bus.data.firstWalkBearing
+import de.lippstadt.bus.data.routeView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteViewTest {
+    private fun walk(vararg points: Pair<Double, Double>) = RouteLegInfo(
+        isWalk = true, isTransfer = false, lineName = "Fußweg", direction = "",
+        fromStop = "Aktueller Standort", toStop = "S Tempelhof",
+        fromLat = null, fromLon = null, toLat = null, toLon = null,
+        startTime = "08:00", endTime = "08:04", delayMinutes = 0, durationMinutes = 4, distanceMeters = 320,
+        points = points.toList()
+    )
+
+    // 5 m Haken nach Norden, 340 m nach Osten, dann 1,1 km nach Süden
+    private val route = listOf(walk(52.0 to 13.0, 52.00005 to 13.0, 52.00005 to 13.005, 51.99 to 13.005))
+
     @Test
-    fun firstWalkingDirectionPointsUp() {
-        // 5 m Haken nach Norden, dann rund 680 m nach Osten: Osten muss oben liegen
-        val path = listOf(52.0 to 13.0, 52.00005 to 13.0, 52.00005 to 13.001, 52.0 to 13.01)
-        val v = headingUpView(path, widthPx = 400, heightPx = 200)!!
-        assertEquals(90f, v.bearing, 6f)
-        assertEquals(52.0, v.lat, 1e-3)
-        assertEquals(13.005, v.lon, 1e-4)
-        // Die lange Seite des Weges liegt jetzt in der Höhe (200 px)
-        assertEquals(685.0 / 200, v.metersPerPixel, 0.05)
+    fun bearingIgnoresHookAtStart() {
+        assertEquals(90f, firstWalkBearing(route, null, null)!!, 2f)
+        assertEquals(90f, firstWalkBearing(route, 52.0, 13.0)!!, 2f)
     }
 
     @Test
-    fun laterTurnDoesNotChangeHeading() {
-        // Erst 110 m nach Süden, danach weit nach Westen
-        val v = headingUpView(listOf(52.0 to 13.0, 51.999 to 13.0, 51.999 to 12.9), 400, 200)!!
-        assertEquals(180f, v.bearing, 1f)
-        assertEquals(12.95, v.lon, 1e-4)
+    fun bearingFollowsUserAlongTheWay() {
+        // Mitten auf dem langen Stück nach Osten: weiter voraus, nicht zurück zum Start
+        assertEquals(90f, firstWalkBearing(route, 52.00005, 13.002)!!, 2f)
+        // Hinter der Ecke geht es nach Süden
+        assertEquals(180f, firstWalkBearing(route, 51.999, 13.005)!!, 2f)
+    }
+
+    @Test
+    fun noWalkBearingWhenBoardingRightAway() {
+        assertNull(firstWalkBearing(listOf(route[0].copy(isWalk = false)), 52.0, 13.0))
+        assertNull(firstWalkBearing(emptyList(), 52.0, 13.0))
+    }
+
+    @Test
+    fun directionNames() {
+        assertEquals("Osten", directionName(90f))
+        assertEquals("Südwesten", directionName(225f))
+        // 350° rundet auf Norden, nicht über das Listenende hinaus
+        assertEquals("Norden", directionName(350f))
     }
 
     @Test
     fun firstStepNamesDirectionAndStop() {
-        val walk = RouteLegInfo(
-            isWalk = true, isTransfer = false, lineName = "Fußweg", direction = "",
-            fromStop = "Aktueller Standort", toStop = "S Tempelhof",
-            fromLat = 52.0, fromLon = 13.0, toLat = 51.99, toLon = 13.0,
-            startTime = "08:00", endTime = "08:04", delayMinutes = 0, durationMinutes = 4, distanceMeters = 320
-        )
-        assertEquals("Zuerst Richtung Süden gehen: 320 m bis S Tempelhof", firstStepText(listOf(walk)))
-        // 350° rundet auf Norden, nicht über das Listenende hinaus
-        assertEquals(
-            "Zuerst Richtung Norden gehen: 320 m bis S Tempelhof",
-            firstStepText(listOf(walk.copy(toLat = 52.01, toLon = 12.997)))
-        )
-        val bus = walk.copy(isWalk = false, lineName = "S41", direction = "Ringbahn")
-        assertEquals("Hier einsteigen: S41 → Ringbahn", firstStepText(listOf(bus)))
-        assertNull(firstStepText(emptyList()))
+        assertEquals("Zuerst Richtung Süden gehen: 320 m bis S Tempelhof", firstStepText(route, 180f))
+        val train = route[0].copy(isWalk = false, lineName = "S41", direction = "Ringbahn")
+        assertEquals("Hier einsteigen: S41 → Ringbahn", firstStepText(listOf(train), null))
+        assertNull(firstStepText(emptyList(), null))
     }
 
     @Test
-    fun emptyPathHasNoView() = assertNull(headingUpView(emptyList(), 400, 200))
+    fun routeFitsAtAnyRotation() {
+        val path = route[0].path
+        val v = routeView(path, 200)!!
+        assertTrue(path.all { distanceMeters(v.lat, v.lon, it.first, it.second) <= 100 * v.metersPerPixel + 0.01 })
+        assertNull(routeView(emptyList(), 200))
+    }
 }

@@ -77,7 +77,9 @@ import de.lippstadt.bus.data.bearingDegrees
 import de.lippstadt.bus.data.buildLegAnnouncement
 import de.lippstadt.bus.data.buildTransferOrWalkWarningText
 import de.lippstadt.bus.data.distanceMeters
+import de.lippstadt.bus.data.directionName
 import de.lippstadt.bus.data.firstStepText
+import de.lippstadt.bus.data.firstWalkBearing
 import de.lippstadt.bus.data.formatDistance
 import de.lippstadt.bus.data.transferLabel
 import kotlin.math.abs
@@ -91,8 +93,6 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
     var askedLocation by rememberSaveable { mutableStateOf(false) }
     var showMapChoice by remember { mutableStateOf(false) }
     var showOsmMap by remember { mutableStateOf(false) }
-    // true: große Karte zeigt die vorgeschlagene Verbindung (Tipp auf die Vorschaukarte) statt des Fußwegs
-    var mapShowsRoute by remember { mutableStateOf(false) }
 
     fun hasAudio() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
@@ -138,6 +138,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
 
     val conn = vm.activeConnection
     val place = vm.activePlace
+    val walkBearing = conn?.let { firstWalkBearing(it.legs, vm.userLocation?.lat, vm.userLocation?.lon) }
 
     fun openMap(lat: Double?, lon: Double?, label: String) {
         if (!SystemActions.openInMaps(context, lat, lon, label)) vm.postStatus("Keine Karten-App gefunden.")
@@ -169,7 +170,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill(
                         "OpenStreetMap – alle Ziele markiert",
-                        onClick = { showMapChoice = false; mapShowsRoute = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
+                        onClick = { showMapChoice = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
                         filled = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -203,7 +204,6 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             userLat = vm.userLocation?.lat,
             userLon = vm.userLocation?.lon,
             walkRoute = vm.walkRoute,
-            route = conn.takeIf { mapShowsRoute },
             onSelect = { vm.selectPlace(it); vm.loadWalkRoute(it) },
             onViewportChanged = { lat, lon, r -> vm.loadMoreAround(lat, lon, r) },
             onGoogleMaps = { openGoogle() },
@@ -285,6 +285,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                     userLon = loc.lon,
                     destTarget = NavTarget(place.name, place.lat, place.lon),
                     stopTarget = stopTarget,
+                    walkBearing = walkBearing,
                     canSpeak = conn != null,
                     isSpeaking = vm.isSpeaking,
                     onToggleSpeak = { vm.toggleSpeakActive() },
@@ -295,8 +296,10 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             if (conn != null) {
                 ConnectionCard(
                     conn = conn,
+                    walkBearing = walkBearing,
+                    userLat = loc?.lat,
+                    userLon = loc?.lon,
                     destinationLabel = place?.fullDisplay,
-                    onOpenRouteMap = { mapShowsRoute = true; showOsmMap = true },
                     onSpeakLeg = { vm.speak(buildLegAnnouncement(it)) },
                     onAlarm = { mins ->
                         vm.postStatus(
@@ -642,7 +645,7 @@ private fun SearchCard(vm: TransitViewModel, onVoice: () -> Unit) {
 
 /** Liefert die Blickrichtung des Geräts (0–360°) oder null ohne Kompass-Sensor. */
 @Composable
-private fun rememberDeviceAzimuth(): Float? {
+internal fun rememberDeviceAzimuth(): Float? {
     val context = LocalContext.current
     var azimuth by remember { mutableStateOf<Float?>(null) }
     DisposableEffect(Unit) {
@@ -688,16 +691,20 @@ private fun CompassCard(
     userLon: Double,
     destTarget: NavTarget,
     stopTarget: NavTarget?,
+    walkBearing: Float?,
     canSpeak: Boolean,
     isSpeaking: Boolean,
     onToggleSpeak: () -> Unit,
     onOpenMap: (NavTarget) -> Unit
 ) {
-    var toStop by remember(destTarget, stopTarget) { mutableStateOf(false) }
-    val target = if (toStop && stopTarget != null) stopTarget else destTarget
+    // Standard ist die Gehrichtung – derselbe Wert wie beim Pfeil auf der Karte. "Ziel" zeigt die Luftlinie.
+    var beeline by remember(destTarget) { mutableStateOf(false) }
+    val walking = walkBearing != null && !beeline
+    val target = if (walking && stopTarget != null) stopTarget else destTarget
     val azimuth = rememberDeviceAzimuth()
     val dist = distanceMeters(userLat, userLon, target.lat, target.lon).toInt()
-    val bearing = bearingDegrees(userLat, userLon, target.lat, target.lon)
+    val bearing = if (walkBearing != null && !beeline) walkBearing
+    else bearingDegrees(userLat, userLon, target.lat, target.lon)
     val arrowAngle = if (azimuth != null) (bearing - azimuth + 360f) % 360f else bearing
 
     ActionCard(
@@ -716,7 +723,7 @@ private fun CompassCard(
             null
         }
     ) {
-        SectionLabel(if (toStop && stopTarget != null) "Zur Haltestelle" else "Zum Ziel", AppColors.Pink)
+        SectionLabel(if (walking) "Zuerst hier lang" else "Zum Ziel", AppColors.Pink)
         VSpace(6.dp)
         Text(
             target.name,
@@ -726,15 +733,16 @@ private fun CompassCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            "${formatDistance(dist)} Luftlinie · " + if (azimuth != null) "Pfeil folgt Kompass" else "Richtung ${bearing.toInt()}°",
+            (if (walking) "Richtung ${directionName(bearing)}" else "${formatDistance(dist)} Luftlinie") +
+                if (azimuth != null) " · Pfeil folgt Kompass" else " · ${bearing.toInt()}°, Norden ist oben",
             style = MaterialTheme.typography.bodySmall,
             color = AppColors.TextMuted
         )
-        if (stopTarget != null && stopTarget.name != destTarget.name) {
+        if (walkBearing != null) {
             VSpace(10.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Ziel", onClick = { toStop = false }, filled = !toStop, color = AppColors.Pink)
-                Pill("Haltestelle", onClick = { toStop = true }, filled = toStop, color = AppColors.Pink)
+                Pill("Gehrichtung", onClick = { beeline = false }, filled = !beeline, color = AppColors.Pink)
+                Pill("Ziel", onClick = { beeline = true }, filled = beeline, color = AppColors.Pink)
             }
         }
     }
@@ -743,8 +751,10 @@ private fun CompassCard(
 @Composable
 private fun ConnectionCard(
     conn: TransitConnection,
+    walkBearing: Float?,
+    userLat: Double?,
+    userLon: Double?,
     destinationLabel: String?,
-    onOpenRouteMap: () -> Unit,
     onSpeakLeg: (RouteLegInfo) -> Unit,
     onAlarm: (Int) -> Unit,
     onOpenMap: (Double?, Double?, String) -> Unit
@@ -798,11 +808,11 @@ private fun ConnectionCard(
 
         if (conn.legs.any { it.path.size > 1 }) {
             VSpace(12.dp)
-            firstStepText(conn.legs)?.let {
-                Text("⬆ $it", style = MaterialTheme.typography.titleMedium, color = AppColors.Text)
+            firstStepText(conn.legs, walkBearing)?.let {
+                Text(it, style = MaterialTheme.typography.titleMedium, color = AppColors.Text)
                 VSpace(8.dp)
             }
-            RouteMiniMap(conn.legs, onClick = onOpenRouteMap)
+            RouteMiniMap(conn.legs, walkBearing, userLat, userLon)
         }
 
         if (!conn.isWalkOnly) {
