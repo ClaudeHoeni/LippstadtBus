@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -690,6 +692,10 @@ internal fun rememberDeviceAzimuth(): Float? {
 
 private fun angleDiff(a: Float, b: Float): Float = ((b - a + 540f) % 360f) - 180f
 
+/** Wohin der Kompass-Pfeil zeigt: erste Gehrichtung (wie auf der Karte) oder Luftlinie zu Ziel/Haltestelle. */
+private enum class ArrowMode { WALK, DEST, STOP }
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompassCard(
     userLat: Double,
@@ -702,13 +708,17 @@ private fun CompassCard(
     onToggleSpeak: () -> Unit,
     onOpenMap: (NavTarget) -> Unit
 ) {
-    // Standard ist die Gehrichtung – derselbe Wert wie beim Pfeil auf der Karte. "Ziel" zeigt die Luftlinie.
-    var beeline by remember(destTarget) { mutableStateOf(false) }
-    val walking = walkBearing != null && !beeline
-    val target = if (walking && stopTarget != null) stopTarget else destTarget
+    val hasStop = stopTarget != null && stopTarget.name != destTarget.name
+    var chosen by remember(destTarget) { mutableStateOf(ArrowMode.WALK) }
+    val mode = when {
+        chosen == ArrowMode.WALK && walkBearing == null -> ArrowMode.DEST
+        chosen == ArrowMode.STOP && !hasStop -> ArrowMode.DEST
+        else -> chosen
+    }
+    val target = if (mode != ArrowMode.DEST && stopTarget != null) stopTarget else destTarget
     val azimuth = rememberDeviceAzimuth()
     val dist = distanceMeters(userLat, userLon, target.lat, target.lon).toInt()
-    val bearing = if (walkBearing != null && !beeline) walkBearing
+    val bearing = if (mode == ArrowMode.WALK && walkBearing != null) walkBearing
     else bearingDegrees(userLat, userLon, target.lat, target.lon)
     val arrowAngle = if (azimuth != null) (bearing - azimuth + 360f) % 360f else bearing
 
@@ -728,7 +738,14 @@ private fun CompassCard(
             null
         }
     ) {
-        SectionLabel(if (walking) "Zuerst hier lang" else "Zum Ziel", AppColors.Pink)
+        SectionLabel(
+            when (mode) {
+                ArrowMode.WALK -> "Zuerst hier lang"
+                ArrowMode.DEST -> "Zum Ziel"
+                ArrowMode.STOP -> "Zur Haltestelle"
+            },
+            AppColors.Pink
+        )
         VSpace(6.dp)
         Text(
             target.name,
@@ -738,16 +755,23 @@ private fun CompassCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            (if (walking) "Richtung ${directionName(bearing)}" else "${formatDistance(dist)} Luftlinie") +
+            (if (mode == ArrowMode.WALK) "Richtung ${directionName(bearing)}" else "${formatDistance(dist)} Luftlinie") +
                 if (azimuth != null) " · Pfeil folgt Kompass" else " · ${bearing.toInt()}°, Norden ist oben",
             style = MaterialTheme.typography.bodySmall,
             color = AppColors.TextMuted
         )
-        if (walkBearing != null) {
+        if (walkBearing != null || hasStop) {
             VSpace(10.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Gehrichtung", onClick = { beeline = false }, filled = !beeline, color = AppColors.Pink)
-                Pill("Ziel", onClick = { beeline = true }, filled = beeline, color = AppColors.Pink)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                @Composable
+                fun choice(label: String, m: ArrowMode) =
+                    Pill(label, onClick = { chosen = m }, filled = mode == m, color = AppColors.Pink)
+                if (walkBearing != null) choice("Gehrichtung", ArrowMode.WALK)
+                choice("Ziel", ArrowMode.DEST)
+                if (hasStop) choice("Haltestelle", ArrowMode.STOP)
             }
         }
     }
