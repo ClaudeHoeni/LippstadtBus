@@ -57,6 +57,7 @@ import de.lippstadt.bus.data.routeView
 import org.osmdroid.views.overlay.Polyline
 import de.lippstadt.bus.data.distanceMeters
 import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
@@ -67,6 +68,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.TileSystem
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import java.io.File
 import kotlin.math.cos
@@ -125,6 +127,7 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>, walkBearing: Float?, user
         overlays.add(Polyline(this).apply {
             setPoints(points)
             infoWindow = null
+            setOnClickListener { _, _, _ -> false } // Tipp an die Karte durchreichen
             outlinePaint.color = (if (walk) AppColors.Violet else AppColors.OrangeDark).toArgb()
             outlinePaint.strokeWidth = 5 * density
             outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -150,6 +153,7 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>, walkBearing: Float?, user
             }
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setInfoWindow(null)
+            setOnMarkerClickListener { _, _ -> false } // Tipp an die Karte durchreichen
         })
     }
 }
@@ -182,8 +186,8 @@ private fun RotateWithCompass(mapView: MapView) {
 }
 
 /**
- * Kleine Karte des vorgeschlagenen Weges, Start im Nahbereich. 1. Tipp: Übersicht, 2. Tipp: Nahbereich,
- * 3. Tipp: große Karte, danach von vorn.
+ * Kleine Karte des vorgeschlagenen Weges, Start im Nahbereich. 1. Tipp: Übersicht, 2. Tipp: große Karte,
+ * 3. Tipp (auf die große Karte): schließt sie, hier steht dann wieder der Nahbereich.
  */
 @Composable
 fun RouteMiniMap(
@@ -204,9 +208,8 @@ fun RouteMiniMap(
         }
     }
     RotateWithCompass(mapView)
-    var taps by rememberSaveable { mutableStateOf(0) }
-    val near = taps != 1
-    val nextStep = listOf("Übersicht", "Nahbereich", "große Karte")[taps]
+    var near by rememberSaveable { mutableStateOf(true) }
+    val nextStep = if (near) "Übersicht" else "große Karte"
     val user = if (userLat != null && userLon != null) GeoPoint(userLat, userLon) else null
     // In der Übersicht den Ausschnitt nicht bei jeder Bewegung neu setzen
     LaunchedEffect(legs, near, user.takeIf { near }) { mapView.fitRoute(legs, near, user) }
@@ -219,8 +222,8 @@ fun RouteMiniMap(
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
         // Liegt über der Karte: fängt Tippen ab, damit das Scrollen der Seite nicht an der Karte hängen bleibt
         Box(Modifier.matchParentSize().clickable(onClickLabel = "$nextStep zeigen") {
-            if (taps == 2) onOpenBigMap()
-            taps = (taps + 1) % 3
+            if (!near) onOpenBigMap()
+            near = !near
         })
         Text(
             (if (near) "Nahbereich" else "Übersicht") + " · Tippen: $nextStep",
@@ -248,7 +251,8 @@ fun RouteMiniMap(
 
 /**
  * Vollbild-Karte (OpenStreetMap) mit eigenem Standort und ALLEN gefundenen Zielen als Marker.
- * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung.
+ * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung,
+ * und Tippen auf eine freie Stelle schließt sie.
  */
 @Composable
 fun PlacesMapDialog(
@@ -306,6 +310,13 @@ fun PlacesMapDialog(
                 modifier = Modifier.fillMaxSize(),
                 update = { map ->
                     map.overlays.clear()
+                    if (route != null) map.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                            onClose()
+                            return true
+                        }
+                        override fun longPressHelper(p: GeoPoint?): Boolean = false
+                    }))
                     // Fußweg zum gewählten Ziel
                     if (route == null) walkRoute?.let { r ->
                         map.overlays.add(Polyline(map).apply {
@@ -420,7 +431,8 @@ fun PlacesMapDialog(
                         color = AppColors.Orange
                     )
                     Text(
-                        "${places.size} Ziele markiert · Herauszoomen lädt weitere · Marker antippen zum Auswählen",
+                        if (route != null) "Karte antippen: zurück zum Nahbereich"
+                        else "${places.size} Ziele markiert · Herauszoomen lädt weitere · Marker antippen zum Auswählen",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextMuted
                     )
