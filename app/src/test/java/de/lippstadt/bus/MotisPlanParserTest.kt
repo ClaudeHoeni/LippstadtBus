@@ -22,6 +22,7 @@ class MotisPlanParserTest {
         {"mode":"WALK","duration":240,"distance":300,
          "from":{"name":"START","lat":51.67,"lon":8.34},
          "to":{"name":"Lippstadt Rathaus","lat":51.671,"lon":8.345},
+         "legGeometry":{"points":"_p~iF~ps|U_ulLnnqC","precision":5},
          "startTime":"2026-11-23T08:06:00Z","endTime":"2026-11-23T08:10:00Z"},
         {"mode":"BUS","duration":600,"distance":4000,"routeShortName":"C1","headsign":"Bahnhof",
          "from":{"name":"Lippstadt Rathaus","lat":51.671,"lon":8.345},
@@ -62,6 +63,9 @@ class MotisPlanParserTest {
         assertTrue(c.legs.any { it.isTransfer && it.durationMinutes == 4 })
         assertEquals("Aktueller Standort", c.legs.first().fromStop)
         assertEquals("Paderborn Hbf", c.legs.last().toStop)
+        // Streckenverlauf aus der Antwort, sonst gerade Linie zwischen den Haltestellen
+        assertEquals(listOf(38.5 to -120.2, 40.7 to -120.95), c.legs.first().path)
+        assertEquals(listOf(51.671 to 8.345, 51.67 to 8.35), c.legs[1].path)
         assertTrue(buildSpokenSummary(c).contains("9 Uhr 12"))
     }
 

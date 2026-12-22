@@ -90,6 +90,8 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
     var askedLocation by rememberSaveable { mutableStateOf(false) }
     var showMapChoice by remember { mutableStateOf(false) }
     var showOsmMap by remember { mutableStateOf(false) }
+    // true: große Karte zeigt die vorgeschlagene Verbindung (Tipp auf die Vorschaukarte) statt des Fußwegs
+    var mapShowsRoute by remember { mutableStateOf(false) }
 
     fun hasAudio() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
@@ -166,7 +168,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill(
                         "OpenStreetMap – alle Ziele markiert",
-                        onClick = { showMapChoice = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
+                        onClick = { showMapChoice = false; mapShowsRoute = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
                         filled = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -200,6 +202,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             userLat = vm.userLocation?.lat,
             userLon = vm.userLocation?.lon,
             walkRoute = vm.walkRoute,
+            route = conn.takeIf { mapShowsRoute },
             onSelect = { vm.selectPlace(it); vm.loadWalkRoute(it) },
             onViewportChanged = { lat, lon, r -> vm.loadMoreAround(lat, lon, r) },
             onGoogleMaps = { openGoogle() },
@@ -281,6 +284,9 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                     userLon = loc.lon,
                     destTarget = NavTarget(place.name, place.lat, place.lon),
                     stopTarget = stopTarget,
+                    canSpeak = conn != null,
+                    isSpeaking = vm.isSpeaking,
+                    onToggleSpeak = { vm.toggleSpeakActive() },
                     onOpenMap = { openMap(it.lat, it.lon, it.name) }
                 )
             }
@@ -289,8 +295,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                 ConnectionCard(
                     conn = conn,
                     destinationLabel = place?.fullDisplay,
-                    isSpeaking = vm.isSpeaking,
-                    onToggleSpeak = { vm.toggleSpeakActive() },
+                    onOpenRouteMap = { mapShowsRoute = true; showOsmMap = true },
                     onSpeakLeg = { vm.speak(buildLegAnnouncement(it)) },
                     onAlarm = { mins ->
                         vm.postStatus(
@@ -309,9 +314,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             }
 
             if (vm.connections.size > 1) {
-                DarkCard {
-                    SectionLabel("Alternativen")
-                    VSpace(8.dp)
+                CollapsibleCard("Alternativen") {
                     vm.connections.forEachIndexed { idx, c ->
                         val delay = if (c.firstDelayMinutes > 0) " +${c.firstDelayMinutes}" else ""
                         SelectableRow(
@@ -375,9 +378,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoritesCard(vm: TransitViewModel) {
-    DarkCard(contentPadding = PaddingValues(14.dp)) {
-        SectionLabel("Favoriten", AppColors.Violet)
-        VSpace(10.dp)
+    CollapsibleCard("Favoriten", AppColors.Violet, contentPadding = PaddingValues(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             vm.favorites.forEachIndexed { slot, fav ->
                 val shape = RoundedCornerShape(14.dp)
@@ -427,34 +428,25 @@ private fun FavoritesCard(vm: TransitViewModel) {
 /** Ausklappbare Liste: S-/U-Bahn ab Bahnhöfen in der Nähe (nur Berlin). */
 @Composable
 private fun RailOptionsCard(vm: TransitViewModel) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    DarkCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { open = !open },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SectionLabel("S-/U-Bahn ab Bahnhöfen in der Nähe (${vm.railOptions.size})", AppColors.Violet, Modifier.weight(1f))
-            Text(if (open) "▲" else "▼", color = AppColors.Violet, fontWeight = FontWeight.Bold)
-        }
-        if (open) {
-            VSpace(8.dp)
-            vm.railOptions.forEachIndexed { idx, c ->
-                val walk = c.legs.firstOrNull()?.takeIf { it.isWalk }
-                val selected = vm.activeConnection == c
-                SelectableRow(
-                    selected = selected,
-                    title = c.summaryLines,
-                    subtitle = buildString {
-                        if (walk != null) append("${formatDistance(walk.distanceMeters)} zu Fuß → ${walk.toStop} · ")
-                        append("an ${c.finalArrivalTime} · ${transferLabel(c)}")
-                    },
-                    trailing = c.firstDepartureTime,
-                    onClick = { vm.selectRailOption(idx) },
-                    accent = AppColors.Violet
-                )
-            }
+    CollapsibleCard(
+        "S-/U-Bahn ab Bahnhöfen in der Nähe (${vm.railOptions.size})",
+        AppColors.Violet,
+        initiallyOpen = false
+    ) {
+        vm.railOptions.forEachIndexed { idx, c ->
+            val walk = c.legs.firstOrNull()?.takeIf { it.isWalk }
+            val selected = vm.activeConnection == c
+            SelectableRow(
+                selected = selected,
+                title = c.summaryLines,
+                subtitle = buildString {
+                    if (walk != null) append("${formatDistance(walk.distanceMeters)} zu Fuß → ${walk.toStop} · ")
+                    append("an ${c.finalArrivalTime} · ${transferLabel(c)}")
+                },
+                trailing = c.firstDepartureTime,
+                onClick = { vm.selectRailOption(idx) },
+                accent = AppColors.Violet
+            )
         }
     }
 }
@@ -695,6 +687,9 @@ private fun CompassCard(
     userLon: Double,
     destTarget: NavTarget,
     stopTarget: NavTarget?,
+    canSpeak: Boolean,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit,
     onOpenMap: (NavTarget) -> Unit
 ) {
     var toStop by remember(destTarget, stopTarget) { mutableStateOf(false) }
@@ -707,7 +702,18 @@ private fun CompassCard(
     ActionCard(
         onCircleClick = { onOpenMap(target) },
         circleContentDescription = "Auf Karte öffnen",
-        circleContent = { CompassArrow(arrowAngle, Modifier.size(30.dp)) }
+        circleContent = { CompassArrow(arrowAngle, Modifier.size(30.dp)) },
+        secondCircle = if (canSpeak) {
+            {
+                OrangeCircle(
+                    onClick = onToggleSpeak,
+                    contentDescription = if (isSpeaking) "Vorlesen stoppen" else "Verbindung vorlesen",
+                    color = if (isSpeaking) AppColors.Pink else AppColors.Orange
+                ) { GlyphText(if (isSpeaking) "■" else "🔊") }
+            }
+        } else {
+            null
+        }
     ) {
         SectionLabel(if (toStop && stopTarget != null) "Zur Haltestelle" else "Zum Ziel", AppColors.Pink)
         VSpace(6.dp)
@@ -737,8 +743,7 @@ private fun CompassCard(
 private fun ConnectionCard(
     conn: TransitConnection,
     destinationLabel: String?,
-    isSpeaking: Boolean,
-    onToggleSpeak: () -> Unit,
+    onOpenRouteMap: () -> Unit,
     onSpeakLeg: (RouteLegInfo) -> Unit,
     onAlarm: (Int) -> Unit,
     onOpenMap: (Double?, Double?, String) -> Unit
@@ -746,12 +751,7 @@ private fun ConnectionCard(
     var showDetails by rememberSaveable(conn.departureMillis, conn.summaryLines) { mutableStateOf(false) }
     val delayed = conn.firstDelayMinutes > 2
 
-    ActionCard(
-        onCircleClick = onToggleSpeak,
-        circleContentDescription = if (isSpeaking) "Vorlesen stoppen" else "Verbindung vorlesen",
-        circleColor = if (isSpeaking) AppColors.Pink else AppColors.Orange,
-        circleContent = { GlyphText(if (isSpeaking) "■" else "🔊") }
-    ) {
+    DarkCard(Modifier.fillMaxWidth()) {
         SectionLabel(if (conn.isWalkOnly) "Zu Fuß" else "Nächste Abfahrt")
         VSpace(8.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -793,6 +793,11 @@ private fun ConnectionCard(
         buildTransferOrWalkWarningText(conn)?.takeIf { "Fußweg" in it }?.let {
             VSpace(4.dp)
             Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Violet)
+        }
+
+        if (conn.legs.any { it.path.size > 1 }) {
+            VSpace(12.dp)
+            RouteMiniMap(conn.legs, onClick = onOpenRouteMap)
         }
 
         if (!conn.isWalkOnly) {

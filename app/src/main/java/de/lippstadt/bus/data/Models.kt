@@ -31,8 +31,20 @@ data class RouteLegInfo(
     val endTime: String,
     val delayMinutes: Int,
     val durationMinutes: Int,
-    val distanceMeters: Int
-)
+    val distanceMeters: Int,
+    /** Streckenverlauf (lat, lon) für die Karte; leer, wenn der Routenplaner keinen liefert. */
+    val points: List<Pair<Double, Double>> = emptyList()
+) {
+    /** Streckenverlauf, ersatzweise die gerade Linie Start–Ziel. */
+    val path: List<Pair<Double, Double>>
+        get() = points.ifEmpty {
+            if (fromLat != null && fromLon != null && toLat != null && toLon != null) {
+                listOf(fromLat to fromLon, toLat to toLon)
+            } else {
+                emptyList()
+            }
+        }
+}
 
 data class TransitConnection(
     val summaryLines: String,

@@ -140,7 +140,10 @@ object MotisPlanParser {
             endTime = endText,
             delayMinutes = if (isWalk) 0 else delay,
             durationMinutes = durMin,
-            distanceMeters = dist
+            distanceMeters = dist,
+            points = leg.optJSONObject("legGeometry")
+                ?.let { PolylineCodec.decode(it.optString("points", ""), it.optInt("precision", 7)) }
+                .orEmpty()
         )
         return RawLeg(info, startMillis, endMillis)
     }
