@@ -78,6 +78,15 @@ object GeoRanking {
         val local = candidates.filter { c ->
             dist(c) <= REGION_RADIUS_M && (tokens(c.name) + tokens(c.areaLabel)).containsAll(queryTokens)
         }
+        // "Potsdam" meint die Stadt, auch wenn näher eine Firma "Berlin-Potsdam" liegt. Haltestellen und Straßen
+        // vor Ort ("Am Berg") sowie gleichnamige Orte in der Region gehen weiter vor.
+        fun inNamedPlace(c: GeoCandidate) = tokens(c.areaLabel).containsAll(queryTokens)
+        // Reihenfolge der Textsuche: die bekannteste Stadt steht vorn ("Berlin" vor Berlin in New Hampshire).
+        val town = raw.firstOrNull { it.isTown && isExact(it) }
+        val localWins = local.any {
+            isExact(it) || ((it.isStop || it.isStreet) && dist(it) <= maxLocal && !inNamedPlace(it))
+        }
+        if (town != null && !localWins) return listOf(town) + candidates.filter { it != town && dist(it) > maxLocal }
         if (local.isNotEmpty()) {
             // In der Region zählt Nähe stark: 4 Punkte je km (max. 30), Bonus für die eigene Stadt.
             val cityLower = city.lowercase(Locale.GERMANY)

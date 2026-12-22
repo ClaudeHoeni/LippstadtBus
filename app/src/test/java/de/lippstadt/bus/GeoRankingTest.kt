@@ -84,4 +84,29 @@ class GeoRankingTest {
         assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Kirche", "", 51.673, 8.345), stops))
         assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Rathaus", "", 51.673, 8.345), stops))
     }
+
+    @Test
+    fun townBeatsCompanyWithTownInName() {
+        val town = GeoCandidate("Potsdam", "14467 Potsdam, Historische Innenstadt", 52.401, 13.059, isTown = true)
+        val company = GeoCandidate("Grimm's Berlin-Potsdam", "14513 Potsdam-Mittelmark, Teltow", 52.396, 13.268)
+        val usa = GeoCandidate("Potsdam", "Town of Potsdam, Village of Potsdam", 44.669, -74.986, isStop = true)
+        for ((lat, lon) in listOf(52.525 to 13.505, 52.466 to 13.379, 51.6736 to 8.3447)) {
+            assertEquals(town, GeoRanking.rank(listOf(usa, company, town), "Potsdam", lat, lon).first())
+        }
+    }
+
+    @Test
+    fun bestKnownTownWins() {
+        // Berlins Bezirkslabel enthält "Berlin" nicht.
+        val berlin = GeoCandidate("Berlin", "10117 Mitte", 52.517, 13.395, isTown = true)
+        val usa = GeoCandidate("Berlin", "Coös County, Berlin", 44.47, -71.18, isTown = true)
+        assertEquals(berlin, GeoRanking.rank(listOf(berlin, usa), "Berlin", 51.6736, 8.3447).first())
+    }
+
+    @Test
+    fun localStreetBeatsFarTown() {
+        val farTown = GeoCandidate("Berg", "82335 Berg", 47.97, 11.35, isTown = true)
+        val street = GeoCandidate("Am Berg", "59555 Lippstadt", 51.675, 8.345, isStreet = true)
+        assertEquals(street, GeoRanking.rank(listOf(farTown, street), "Berg", 51.6736, 8.3447).first())
+    }
 }
