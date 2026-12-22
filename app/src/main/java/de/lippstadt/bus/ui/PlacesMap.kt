@@ -43,6 +43,7 @@ import de.lippstadt.bus.data.RouteLegInfo
 import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.WalkRoute
 import de.lippstadt.bus.data.formatDistance
+import de.lippstadt.bus.data.headingUpView
 import org.osmdroid.views.overlay.Polyline
 import de.lippstadt.bus.data.distanceMeters
 import org.osmdroid.events.DelayedMapListener
@@ -53,10 +54,13 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.TileSystem
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.log2
 
 private fun dotIcon(color: Int, sizePx: Int, strokeColor: Int) = GradientDrawable().apply {
     shape = GradientDrawable.OVAL
@@ -77,8 +81,8 @@ private fun createMapView(context: Context): MapView {
     }
 }
 
-/** Zeichnet den Weg: Fahrten durchgezogen orange, Fußwege gestrichelt violett. Liefert alle Punkte. */
-private fun MapView.addRoute(legs: List<RouteLegInfo>): List<GeoPoint> {
+/** Zeichnet den Weg: Fahrten durchgezogen orange, Fußwege gestrichelt violett. */
+private fun MapView.addRoute(legs: List<RouteLegInfo>) {
     val density = context.resources.displayMetrics.density
     val paths = legs.map { leg -> leg to leg.path.map { (la, lo) -> GeoPoint(la, lo) } }.filter { it.second.size > 1 }
     paths.forEach { (leg, points) ->
@@ -105,7 +109,17 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>): List<GeoPoint> {
             setInfoWindow(null)
         })
     }
-    return paths.flatMap { it.second }
+}
+
+/** Zeigt den ganzen Weg, gedreht: oben liegt die Richtung, in die man zuerst gehen muss. */
+private fun MapView.fitRoute(legs: List<RouteLegInfo>, borderDp: Int) = doOnLayout {
+    val border = (2 * borderDp * resources.displayMetrics.density).toInt()
+    val view = headingUpView(legs.flatMap { it.path }, width - border, height - border) ?: return@doOnLayout
+    val equatorMeters = 40_075_017.0
+    val zoom = log2(equatorMeters * cos(Math.toRadians(view.lat)) / (TileSystem.getTileSize() * maxOf(view.metersPerPixel, 0.1)))
+    mapOrientation = -view.bearing
+    controller.setZoom(minOf(zoom, 18.0))
+    controller.setCenter(GeoPoint(view.lat, view.lon))
 }
 
 /** Kleine Vorschaukarte des vorgeschlagenen Weges. Antippen öffnet die große Karte. */
@@ -122,11 +136,8 @@ fun RouteMiniMap(legs: List<RouteLegInfo>, onClick: () -> Unit, modifier: Modifi
     }
     LaunchedEffect(legs) {
         mapView.overlays.clear()
-        val points = mapView.addRoute(legs)
-        if (points.isNotEmpty()) mapView.doOnLayout {
-            val border = (24 * context.resources.displayMetrics.density).toInt()
-            mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, border)
-        }
+        mapView.addRoute(legs)
+        mapView.fitRoute(legs, borderDp = 20)
         mapView.invalidate()
     }
     Box(modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))) {
@@ -166,6 +177,7 @@ fun PlacesMapDialog(
     val density = context.resources.displayMetrics.density
     val mapView = remember { createMapView(context).apply { setMultiTouchControls(true) } }
     val zoomedOnce = remember { booleanArrayOf(false) }
+    val fittedRoute = remember { arrayOfNulls<TransitConnection>(1) }
     val viewportCallback = rememberUpdatedState(onViewportChanged)
     DisposableEffect(Unit) {
         // Beim Verschieben/Herauszoomen weitere Treffer im sichtbaren Bereich nachladen
@@ -243,17 +255,19 @@ fun PlacesMapDialog(
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         })
                     }
-                    // Zuletzt, damit der Weg über den Zielmarkern liegt; Ausschnitt dann nur auf den Weg
+                    // Zuletzt, damit der Weg über den Zielmarkern liegt; Ausschnitt nur bei neuem Weg setzen
                     route?.let { r ->
-                        val routePoints = map.addRoute(r.legs)
-                        if (routePoints.isNotEmpty()) {
-                            points.clear()
-                            points += routePoints
+                        map.addRoute(r.legs)
+                        if (fittedRoute[0] != r) {
+                            fittedRoute[0] = r
+                            map.fitRoute(r.legs, borderDp = 90)
                         }
                     }
                     if (!zoomedOnce[0]) map.post {
                         zoomedOnce[0] = true
-                        if (points.size >= 2) {
+                        if (route != null) {
+                            // Ausschnitt setzt fitRoute
+                        } else if (points.size >= 2) {
                             map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, (60 * density).toInt())
                         } else if (points.size == 1) {
                             map.controller.setZoom(16.0)
