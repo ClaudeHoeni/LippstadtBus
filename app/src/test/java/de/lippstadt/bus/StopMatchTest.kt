@@ -37,6 +37,12 @@ class StopMatchTest {
     }
 
     @Test
+    fun stationBeatsDistrictOfSameName() {
+        val pool = listOf(GeoCandidate("Tempelhof", "", 52.466, 13.379)) + berlin
+        assertEquals("S+U Tempelhof (Berlin)", find(pool, "Berlin", "Tempelhoff"))
+    }
+
+    @Test
     fun unrelatedNamesAreNotCorrected() {
         for (q in listOf("Hamburg", "Paderborn", "Marienkirche", "Kaufhaus", "Zoo")) assertEquals(q, null, find(berlin + lippstadt, "Berlin", q))
     }

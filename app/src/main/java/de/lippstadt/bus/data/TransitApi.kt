@@ -241,7 +241,17 @@ object TransitApi {
         val sorted = GeoRanking.rank(raw, cleanQuery, biasLat, biasLon, cityContext, radiusMeters.toDouble())
         val corrected = if (StopMatch.isKnown(sorted, cleanQuery)) emptyList()
         else correctTypos(raw, cleanQuery, biasLat, biasLon, cityContext)
-        dedupe(corrected.ifEmpty { sorted }, minMeters = 300.0)
+        val ranked = corrected.ifEmpty { sorted }
+        // Mit Hausnummer ist wirklich die Adresse gemeint, nicht die Haltestelle der Straße.
+        val stop = ranked.firstOrNull()?.takeIf { cleanQuery.none(Char::isDigit) }?.let { stopNamedLike(it) }
+        dedupe(listOfNotNull(stop) + ranked, minMeters = 300.0)
+    }
+
+    /** Heißt eine Haltestelle wie [place], ist sie das Ziel (Chris' Wunsch, gilt für Orte, Plätze und Straßen). */
+    private fun stopNamedLike(place: GeoCandidate): GeoCandidate? {
+        if (place.isStop) return null
+        val stops = runCatching { stopsAround(place.lat, place.lon, GeoRanking.SAME_NAME_RADIUS_M) }.getOrDefault(emptyList())
+        return GeoRanking.sameNameStop(place, stops)
     }
 
     /**
@@ -251,13 +261,13 @@ object TransitApi {
     private fun correctTypos(
         found: List<GeoCandidate>, query: String, lat: Double, lon: Double, city: String
     ): List<GeoCandidate> {
-        val stops = runCatching { stopsAround(lat, lon) }.getOrDefault(emptyList())
+        val stops = runCatching { stopsAround(lat, lon, TYPO_RADIUS_M) }.getOrDefault(emptyList())
         val near = found.filter { distanceMeters(lat, lon, it.lat, it.lon) <= TYPO_RADIUS_M }
         return StopMatch.best(near + stops, query, city, lat, lon)
     }
 
-    private fun stopsAround(lat: Double, lon: Double): List<GeoCandidate> {
-        val arr = mapStops(lat, lon, TYPO_RADIUS_M)
+    private fun stopsAround(lat: Double, lon: Double, radiusMeters: Int): List<GeoCandidate> {
+        val arr = mapStops(lat, lon, radiusMeters)
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
             .map { GeoCandidate(sanitizeTranscriptWords(it.optString("name", "")), "", it.optDouble("lat"), it.optDouble("lon"), isStop = true) }
             .distinctBy { it.name }
@@ -314,7 +324,7 @@ object TransitApi {
             if (!sameStreet) out += if (c.isStop) c else c.copy(isStreet = true)
             if (out.size >= 8) break
         }
-        out
+        coroutineScope { out.map { async { stopNamedLike(it) ?: it } }.awaitAll() }.distinct()
     }
 
     private fun transitousGeocode(q: String, biasLat: Double, biasLon: Double): List<GeoCandidate> {

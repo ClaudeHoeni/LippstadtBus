@@ -57,4 +57,31 @@ class GeoRankingTest {
         val stop = GeoCandidate("Berlinickeplatz (Berlin)", "12103 Tempelhof-Schöneberg, Tempelhof", 52.46582, 13.378505, isStop = true)
         assertEquals(listOf(stop), GeoRanking.rank(listOf(stop), "Berlinickeplatz", 52.5030, 13.4690))
     }
+
+    @Test
+    fun stationBeatsDistrictOfSameName() {
+        val district = GeoCandidate("Friedrichsfelde Ost", "12681 Marzahn", 52.5206, 13.5309)
+        val station = GeoCandidate("S Friedrichsfelde Ost (Berlin)", "10315 Lichtenberg", 52.5135, 13.5191, isStop = true)
+        for (q in listOf("Friedrichsfelde Ost", "friedrichsfelde-ost", "S Friedrichsfelde Ost")) {
+            for ((lat, lon) in listOf(52.525 to 13.505, 52.5225 to 13.53, 52.466 to 13.379)) {
+                assertEquals(q, station, GeoRanking.rank(listOf(district, station), q, lat, lon, "Berlin").first())
+            }
+        }
+    }
+
+    @Test
+    fun placeOrStreetLeadsToStopOfSameName() {
+        fun stop(name: String, lat: Double) = GeoCandidate(name, "", lat, 8.345, isStop = true)
+        fun street(name: String) = GeoCandidate(name, "", 51.673, 8.345, isStreet = true)
+        val stops = listOf(
+            stop("Lippstadt, Erwitter Str.", 51.675), stop("U Hermannplatz (Berlin)", 51.674),
+            stop("Rixbeck, Kirche", 51.695), stop("Lippstadt, Rathausstraße", 51.673)
+        )
+        assertEquals(stops[0], GeoRanking.sameNameStop(street("Erwitter Straße"), stops))
+        assertEquals(stops[1], GeoRanking.sameNameStop(street("Hermannplatz"), stops))
+        val detail = listOf(stop("Paderborn (Maspernplatz west)", 51.673))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Paderborn", "", 51.673, 8.345), detail))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Kirche", "", 51.673, 8.345), stops))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Rathaus", "", 51.673, 8.345), stops))
+    }
 }
