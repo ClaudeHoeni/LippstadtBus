@@ -53,7 +53,7 @@ object StreetMatch {
         return 1.0 - dist.toDouble() / maxOf(n.length, q.length) >= 0.8
     }
 
-    private fun levenshtein(a: String, b: String): Int {
+    internal fun levenshtein(a: String, b: String): Int {
         var prev = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val cur = IntArray(b.length + 1)

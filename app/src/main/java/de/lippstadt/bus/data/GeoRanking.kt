@@ -89,11 +89,11 @@ object GeoRanking {
     }
 
     /** "Berlinickeplatz (Berlin)" -> "Berlinickeplatz", "Lippstadt, Tivoli" -> "Tivoli". */
-    private fun nameCore(name: String): String =
+    internal fun nameCore(name: String): String =
         name.replace(Regex("\\(.*?\\)"), "").let { if (it.contains(", ")) it.substringAfter(", ") else it }.trim()
 
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
 
-    private fun tokens(s: String): List<String> =
+    internal fun tokens(s: String): List<String> =
         s.lowercase(Locale.GERMANY).split(NON_WORD).filter { it.isNotBlank() }
 }

@@ -28,6 +28,9 @@ object TransitApi {
     private const val USER_AGENT = "AbfahrtenNextAndHere/6.0 (https://github.com/ClaudeHoeni/LippstadtBus)"
     private const val RELEASE_URL = "https://api.github.com/repos/ClaudeHoeni/LippstadtBus/releases/tags/v-latest"
 
+    /** Umkreis, in dem Haltestellen trotz Tippfehlern gefunden werden. */
+    private const val TYPO_RADIUS_M = 15_000
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     internal fun httpGet(urlString: String, timeoutMs: Int = 10_000): String {
@@ -236,7 +239,35 @@ object TransitApi {
         }
 
         val sorted = GeoRanking.rank(raw, cleanQuery, biasLat, biasLon, cityContext, radiusMeters.toDouble())
-        dedupe(sorted, minMeters = 300.0)
+        val corrected = if (StopMatch.isKnown(sorted, cleanQuery)) emptyList()
+        else correctTypos(raw, cleanQuery, biasLat, biasLon, cityContext)
+        dedupe(corrected.ifEmpty { sorted }, minMeters = 300.0)
+    }
+
+    /**
+     * Tipp-/Sprachfehler: Die Textsuche kennt "Berlineke-Platz" nicht. Daher die Eingabe mit allen
+     * Haltestellen im Umkreis und den Treffern [found] der Textsuche nach Klang vergleichen.
+     */
+    private fun correctTypos(
+        found: List<GeoCandidate>, query: String, lat: Double, lon: Double, city: String
+    ): List<GeoCandidate> {
+        val stops = runCatching { stopsAround(lat, lon) }.getOrDefault(emptyList())
+        val near = found.filter { distanceMeters(lat, lon, it.lat, it.lon) <= TYPO_RADIUS_M }
+        return StopMatch.best(near + stops, query, city, lat, lon)
+    }
+
+    private fun stopsAround(lat: Double, lon: Double): List<GeoCandidate> {
+        val arr = mapStops(lat, lon, TYPO_RADIUS_M)
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map { GeoCandidate(sanitizeTranscriptWords(it.optString("name", "")), "", it.optDouble("lat"), it.optDouble("lon"), isStop = true) }
+            .distinctBy { it.name }
+    }
+
+    /** Alle Haltestellen (je Steig ein Eintrag) im Quadrat um den Standort. */
+    private fun mapStops(lat: Double, lon: Double, radiusMeters: Int): JSONArray {
+        val dLat = radiusMeters / 111_000.0
+        val dLon = radiusMeters / (111_000.0 * Math.cos(Math.toRadians(lat)))
+        return JSONArray(httpGet("$BASE/map/stops?min=${lat - dLat},${lon - dLon}&max=${lat + dLat},${lon + dLon}"))
     }
 
     /**
@@ -271,14 +302,16 @@ object TransitApi {
         // exakte, werden nur diese angeboten (kein unnötiges Auswahl-Popup).
         val variantKeys = variants.map { StreetMatch.normalize(it) }.toSet()
         val exact = fuzzy.filter { StreetMatch.normalize(it.name) in variantKeys }
-        val matches = exact.ifEmpty { fuzzy }
+        val matches = exact
+            .ifEmpty { correctTypos(fuzzy, variants.first(), lat, lon, city) }
+            .ifEmpty { fuzzy }
         val out = mutableListOf<GeoCandidate>()
         for (c in matches) {
             val key = StreetMatch.normalize(c.name)
             val sameStreet = out.any {
                 StreetMatch.normalize(it.name) == key && distanceMeters(it.lat, it.lon, c.lat, c.lon) < 3_000
             }
-            if (!sameStreet) out += c.copy(isStreet = true)
+            if (!sameStreet) out += if (c.isStop) c else c.copy(isStreet = true)
             if (out.size >= 8) break
         }
         out
@@ -408,9 +441,7 @@ object TransitApi {
 
     /** S-/U-Bahnhöfe im Umkreis (MOTIS /map/stops), je Station einmal, nach Entfernung sortiert. */
     private fun railStationsAround(lat: Double, lon: Double, radiusMeters: Int, max: Int): List<Station> {
-        val dLat = radiusMeters / 111_000.0
-        val dLon = radiusMeters / (111_000.0 * Math.cos(Math.toRadians(lat)))
-        val arr = JSONArray(httpGet("$BASE/map/stops?min=${lat - dLat},${lon - dLon}&max=${lat + dLat},${lon + dLon}"))
+        val arr = mapStops(lat, lon, radiusMeters)
         val railName = Regex("^(S|U|S\\+U)\\s")
         val out = mutableListOf<Station>()
         (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
