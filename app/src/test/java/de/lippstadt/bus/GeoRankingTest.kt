@@ -68,4 +68,20 @@ class GeoRankingTest {
             }
         }
     }
+
+    @Test
+    fun placeOrStreetLeadsToStopOfSameName() {
+        fun stop(name: String, lat: Double) = GeoCandidate(name, "", lat, 8.345, isStop = true)
+        fun street(name: String) = GeoCandidate(name, "", 51.673, 8.345, isStreet = true)
+        val stops = listOf(
+            stop("Lippstadt, Erwitter Str.", 51.675), stop("U Hermannplatz (Berlin)", 51.674),
+            stop("Rixbeck, Kirche", 51.695), stop("Lippstadt, Rathausstraße", 51.673)
+        )
+        assertEquals(stops[0], GeoRanking.sameNameStop(street("Erwitter Straße"), stops))
+        assertEquals(stops[1], GeoRanking.sameNameStop(street("Hermannplatz"), stops))
+        val detail = listOf(stop("Paderborn (Maspernplatz west)", 51.673))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Paderborn", "", 51.673, 8.345), detail))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Kirche", "", 51.673, 8.345), stops))
+        assertEquals(null, GeoRanking.sameNameStop(GeoCandidate("Rathaus", "", 51.673, 8.345), stops))
+    }
 }

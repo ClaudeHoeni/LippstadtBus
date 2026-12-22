@@ -93,11 +93,27 @@ object GeoRanking {
         return candidates
     }
 
+    const val SAME_NAME_RADIUS_M = 3_000
+
+    /**
+     * Haltestelle, die genauso heißt wie der Ort, Platz oder die Straße [place]. Straßen und "Dorf, Kirche"
+     * gibt es in jedem Ort, dort muss die Haltestelle näher liegen.
+     */
+    fun sameNameStop(place: GeoCandidate, stops: List<GeoCandidate>): GeoCandidate? {
+        val key = StreetMatch.normalize(plainName(place.name))
+        fun dist(s: GeoCandidate) = distanceMeters(place.lat, place.lon, s.lat, s.lon)
+        return stops.filter { s ->
+            val fullName = StreetMatch.normalize(plainName(s.name)) == key
+            (fullName || StreetMatch.normalize(nameCore(s.name)) == key) &&
+                dist(s) <= if (fullName && !place.isStreet) SAME_NAME_RADIUS_M else SAME_NAME_RADIUS_M / 2
+        }.minByOrNull { dist(it) }
+    }
+
     private val RAIL_PREFIX = Regex("^(S\\+U|S|U)\\s+", RegexOption.IGNORE_CASE)
 
-    /** "S Südkreuz Bhf (Berlin)" -> "Südkreuz". */
+    /** "S Südkreuz Bhf (Berlin)" -> "Südkreuz", aber "Paderborn (Maspernplatz west)" bleibt. */
     internal fun plainName(name: String): String =
-        name.replace(Regex("\\(.*?\\)"), "").trim().replace(RAIL_PREFIX, "").replace(Regex("\\s+Bhf$"), "")
+        name.replace(Regex("\\(\\S*\\)"), "").trim().replace(RAIL_PREFIX, "").replace(Regex("\\s+Bhf$"), "")
 
     /** "Berlinickeplatz (Berlin)" -> "Berlinickeplatz", "Lippstadt, Tivoli" -> "Tivoli". */
     internal fun nameCore(name: String): String =
