@@ -32,6 +32,7 @@ import de.lippstadt.bus.data.TransitApi
 import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.buildSpokenSummary
 import de.lippstadt.bus.data.distanceMeters
+import de.lippstadt.bus.data.formatHhMm
 import de.lippstadt.bus.data.parseNaturalTransitRequest
 import de.lippstadt.bus.data.sanitizeTranscriptWords
 import kotlinx.coroutines.CancellationException
@@ -605,29 +606,83 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private class RouteRequest(val loc: UserLocation, val dest: GeoCandidate, val mode: String?, val departureMillis: Long)
+
+    private var routeRequest: RouteRequest? = null
+
+    /** Uhrzeit der letzten Echtzeit-Abfrage. */
+    var delaysUpdatedAt by mutableStateOf<String?>(null)
+        private set
+
+    private suspend fun fetchRoute(r: RouteRequest) = TransitApi.fetchConnections(
+        // Direkt ab Standort: der Routenplaner wählt die beste Haltestelle inkl. Fußweg selbst.
+        // Vorher wurde erst separat die nächste Haltestelle gesucht (langsam, oft schlechtere Route).
+        startLat = r.loc.lat,
+        startLon = r.loc.lon,
+        destLat = r.dest.lat,
+        destLon = r.dest.lon,
+        destName = r.dest.name,
+        preferredMode = r.mode,
+        departureMillis = r.departureMillis
+    )
+
+    /**
+     * Verspätungen nachladen. Fragt mit ursprünglichem Start und Zeitpunkt, damit die gewählte Verbindung
+     * auch unterwegs gefunden wird; Echtzeit gibt es oft erst kurz vor der Abfahrt.
+     */
+    suspend fun refreshDelays() {
+        val request = routeRequest ?: return
+        val active = activeConnection ?: return
+        if (isLoading || active.isWalkOnly || active.arrivalMillis < System.currentTimeMillis()) return
+        val hadRail = railOptions.isNotEmpty()
+        val fresh = try {
+            fetchRoute(request)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return // alter Stand bleibt sichtbar, samt seiner Uhrzeit
+        }
+        val rail = if (hadRail) {
+            val d = request.dest
+            TransitApi.findRailOptions(request.loc.lat, request.loc.lon, d.lat, d.lon, d.name, request.departureMillis)
+        } else {
+            emptyList()
+        }
+        // Inzwischen neue Suche oder andere Auswahl möglich
+        if (routeRequest !== request || isLoading) return
+        val selected = activeConnection ?: return
+        val merged = MotisPlanParser.mergeRefreshed(selected, fresh, rail)
+        if (merged == null) {
+            if (hadRail && rail.isEmpty()) return // Bahnhofsliste nicht erreichbar, keine Aussage möglich
+            status = "Der Routenplaner schlägt die gewählte Verbindung nicht mehr vor. Bitte neu suchen."
+            return
+        }
+        connections = merged.first
+        selectedConnection = merged.second
+        if (rail.isNotEmpty()) {
+            val known = fresh.map { it.journeyKey }.toSet()
+            railOptions = rail.filter { it.journeyKey !in known }
+        }
+        delaysUpdatedAt = formatHhMm(System.currentTimeMillis())
+    }
+
     private suspend fun loadRoute(loc: UserLocation, dest: GeoCandidate) {
+        val request = RouteRequest(loc, dest, activeMode, activeTimeMillis ?: System.currentTimeMillis())
+        routeRequest = null
         val timeHint = timeLabel?.let { " · $it" }.orEmpty()
         status = "Suche Verbindungen nach ${dest.name}$timeHint …"
-        val results = TransitApi.fetchConnections(
-            // Direkt ab Standort: der Routenplaner wählt die beste Haltestelle inkl. Fußweg selbst.
-            // Vorher wurde erst separat die nächste Haltestelle gesucht (langsam, oft schlechtere Route).
-            startLat = loc.lat,
-            startLon = loc.lon,
-            destLat = dest.lat,
-            destLon = dest.lon,
-            destName = dest.name,
-            preferredMode = activeMode,
-            departureMillis = activeTimeMillis
-        )
+        val results = fetchRoute(request)
         connections = results
         selectedConnection = 0
+        routeRequest = request
+        delaysUpdatedAt = formatHhMm(System.currentTimeMillis())
         status = when {
             results.isEmpty() -> "Keine Verbindung nach ${dest.name}$timeHint gefunden."
             results.first().firstTransitLeg != null ->
                 "Ab ${results.first().firstTransitLeg!!.fromStop} → ${dest.fullDisplay}$timeHint"
             else -> "Ziel: ${dest.fullDisplay}$timeHint"
         }
-        loadRailOptions(loc, dest, results)
+        loadRailOptions(request, results)
     }
 
     /** Verbindungen ab S-/U-Bahnhöfen in der Nähe – nur in Berlin (eigene Liste). */
@@ -635,14 +690,16 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var railJob: Job? = null
 
-    private fun loadRailOptions(loc: UserLocation, dest: GeoCandidate, base: List<TransitConnection>) {
+    private fun loadRailOptions(request: RouteRequest, base: List<TransitConnection>) {
+        val loc = request.loc
+        val dest = request.dest
         railJob?.cancel()
         railOptions = emptyList()
         val city = loc.city.ifBlank { gpsCity.orEmpty() }
         if (!city.contains("Berlin", ignoreCase = true)) return
         railJob = viewModelScope.launch {
             val known = base.map { it.summaryLines + it.firstDepartureTime }.toSet()
-            railOptions = TransitApi.findRailOptions(loc.lat, loc.lon, dest.lat, dest.lon, dest.name, activeTimeMillis)
+            railOptions = TransitApi.findRailOptions(loc.lat, loc.lon, dest.lat, dest.lon, dest.name, request.departureMillis)
                 .filter { it.summaryLines + it.firstDepartureTime !in known }
         }
     }

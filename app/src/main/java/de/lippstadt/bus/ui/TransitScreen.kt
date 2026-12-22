@@ -78,6 +78,7 @@ import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.bearingDegrees
 import de.lippstadt.bus.data.buildLegAnnouncement
 import de.lippstadt.bus.data.buildTransferOrWalkWarningText
+import de.lippstadt.bus.data.delayLabel
 import de.lippstadt.bus.data.distanceMeters
 import de.lippstadt.bus.data.directionName
 import de.lippstadt.bus.data.firstStepText
@@ -306,6 +307,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                     userLat = loc?.lat,
                     userLon = loc?.lon,
                     destinationLabel = place?.fullDisplay,
+                    delaysUpdatedAt = vm.delaysUpdatedAt,
                     onOpenBigMap = { mapShowsRoute = true; showOsmMap = true },
                     onSpeakLeg = { vm.speak(buildLegAnnouncement(it)) },
                     onAlarm = { mins ->
@@ -446,7 +448,7 @@ private fun RailOptionsCard(vm: TransitViewModel) {
     ) {
         vm.railOptions.forEachIndexed { idx, c ->
             val walk = c.legs.firstOrNull()?.takeIf { it.isWalk }
-            val selected = vm.activeConnection == c
+            val selected = vm.activeConnection?.journeyKey == c.journeyKey
             SelectableRow(
                 selected = selected,
                 title = c.summaryLines,
@@ -454,7 +456,7 @@ private fun RailOptionsCard(vm: TransitViewModel) {
                     if (walk != null) append("${formatDistance(walk.distanceMeters)} zu Fuß → ${walk.toStop} · ")
                     append("an ${c.finalArrivalTime} · ${transferLabel(c)}")
                 },
-                trailing = c.firstDepartureTime,
+                trailing = c.firstDepartureTime + if (c.firstDelayMinutes > 0) " +${c.firstDelayMinutes}" else "",
                 onClick = { vm.selectRailOption(idx) },
                 accent = AppColors.Violet
             )
@@ -784,12 +786,13 @@ private fun ConnectionCard(
     userLat: Double?,
     userLon: Double?,
     destinationLabel: String?,
+    delaysUpdatedAt: String?,
     onOpenBigMap: () -> Unit,
     onSpeakLeg: (RouteLegInfo) -> Unit,
     onAlarm: (Int) -> Unit,
     onOpenMap: (Double?, Double?, String) -> Unit
 ) {
-    var showDetails by rememberSaveable(conn.departureMillis, conn.summaryLines) { mutableStateOf(false) }
+    var showDetails by rememberSaveable(conn.journeyKey) { mutableStateOf(false) }
     val delayed = conn.firstDelayMinutes > 2
 
     DarkCard(Modifier.fillMaxWidth()) {
@@ -823,14 +826,7 @@ private fun ConnectionCard(
             VSpace(8.dp)
             TransferBanner(conn)
         }
-        if (conn.firstDelayMinutes > 0) {
-            Text(
-                "+${conn.firstDelayMinutes} Min Verspätung",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppColors.Pink,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        if (!conn.isWalkOnly) DelayList(conn, delaysUpdatedAt)
         buildTransferOrWalkWarningText(conn)?.takeIf { "Fußweg" in it }?.let {
             VSpace(4.dp)
             Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Violet)
@@ -871,6 +867,37 @@ private fun ConnectionCard(
             VSpace(12.dp)
             LegTimeline(conn, destinationLabel, onSpeakLeg, onOpenMap)
         }
+    }
+}
+
+private fun delayColor(leg: RouteLegInfo): Color = when {
+    !leg.realTime -> AppColors.TextMuted
+    leg.delayMinutes == 0 -> AppColors.Success
+    else -> AppColors.Pink
+}
+
+/** Pünktlichkeit jedes Busses und jeder Bahn der Verbindung. */
+@Composable
+private fun DelayList(conn: TransitConnection, updatedAt: String?) {
+    VSpace(8.dp)
+    conn.transitLegs.forEach { leg ->
+        Row {
+            Text(
+                "${leg.lineName} ab ${leg.startTime}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = AppColors.Text,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                delayLabel(leg),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = delayColor(leg)
+            )
+        }
+    }
+    if (updatedAt != null) {
+        Text("Stand $updatedAt", style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
     }
 }
 
@@ -919,7 +946,7 @@ private fun LegTimeline(
     onSpeakLeg: (RouteLegInfo) -> Unit,
     onOpenMap: (Double?, Double?, String) -> Unit
 ) {
-    var expanded by remember(conn) { mutableStateOf<Int?>(null) }
+    var expanded by remember(conn.journeyKey) { mutableStateOf<Int?>(null) }
     Column {
         conn.legs.forEachIndexed { idx, leg ->
             val color = when {
@@ -976,13 +1003,13 @@ private fun LegTimeline(
                                     color = AppColors.Text,
                                     modifier = Modifier.weight(1f)
                                 )
-                                val d = if (leg.delayMinutes > 0) " +${leg.delayMinutes}" else ""
                                 Text(
-                                    leg.startTime + d,
+                                    leg.startTime,
                                     fontWeight = FontWeight.Bold,
                                     color = if (leg.delayMinutes > 2) AppColors.Pink else AppColors.Orange
                                 )
                             }
+                            Text(delayLabel(leg), style = MaterialTheme.typography.bodySmall, color = delayColor(leg))
                             Text("ab ${leg.startTime}  ${leg.fromStop}", style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
                             Text("an ${leg.endTime}  ${leg.toStop}", style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
                         }

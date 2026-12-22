@@ -11,8 +11,13 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import de.lippstadt.bus.ui.AppTheme
 import de.lippstadt.bus.ui.TransitScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -32,6 +37,15 @@ class MainActivity : ComponentActivity() {
         // Nur beim echten Start per Widget zuhören – nicht erneut nach jeder Bildschirmdrehung.
         if (savedInstanceState?.getBoolean(KEY_VOICE_HANDLED) != true && intent?.action == ACTION_VOICE_SEARCH) {
             voiceTrigger++
+        }
+        // Verspätungen minütlich nachladen, nur solange die App sichtbar ist
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    viewModel.refreshDelays()
+                    delay(60_000L)
+                }
+            }
         }
         setContent {
             AppTheme {

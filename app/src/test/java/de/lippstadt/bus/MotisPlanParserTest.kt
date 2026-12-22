@@ -2,10 +2,12 @@ package de.lippstadt.bus
 
 import de.lippstadt.bus.data.MotisPlanParser
 import de.lippstadt.bus.data.buildSpokenSummary
+import de.lippstadt.bus.data.delayLabel
 import de.lippstadt.bus.data.distanceMeters
 import de.lippstadt.bus.data.isoToLocalHhMm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.OffsetDateTime
@@ -27,7 +29,7 @@ class MotisPlanParserTest {
         {"mode":"BUS","duration":600,"distance":4000,"routeShortName":"C1","headsign":"Bahnhof",
          "from":{"name":"Lippstadt Rathaus","lat":51.671,"lon":8.345},
          "to":{"name":"Bahnhof","lat":51.67,"lon":8.35},
-         "startTime":"2026-11-23T08:12:00Z","scheduledStartTime":"2026-11-23T08:10:00Z",
+         "startTime":"2026-11-23T08:12:00Z","scheduledStartTime":"2026-11-23T08:10:00Z","realTime":true,
          "endTime":"2026-11-23T08:22:00Z"},
         {"mode":"REGIONAL_RAIL","duration":600,"distance":15000,"routeShortName":"RB89","headsign":"Paderborn",
          "from":{"name":"Bahnhof","lat":51.67,"lon":8.35},
@@ -67,6 +69,32 @@ class MotisPlanParserTest {
         assertEquals(listOf(38.5 to -120.2, 40.7 to -120.95), c.legs.first().path)
         assertEquals(listOf(51.671 to 8.345, 51.67 to 8.35), c.legs[1].path)
         assertTrue(buildSpokenSummary(c).contains("9 Uhr 12"))
+    }
+
+    @Test
+    fun showsDelayPerLegAndMarksMissingRealtime() {
+        val legs = MotisPlanParser.parse(json, "Ziel", 51.7, 8.7, ref, berlin).first().transitLegs
+        assertEquals(listOf("+2 Min (Plan 09:10)", "nur Fahrplan"), legs.map { delayLabel(it) })
+        assertEquals("pünktlich", delayLabel(legs[0].copy(delayMinutes = 0)))
+
+        val early = json.replace("\"startTime\":\"2026-11-23T08:12:00Z\"", "\"startTime\":\"2026-11-23T08:08:30Z\"")
+        val leg = MotisPlanParser.parse(early, "Ziel", 51.7, 8.7, ref, berlin).first().transitLegs.first()
+        assertEquals("2 Min früher (Plan 09:10)", delayLabel(leg))
+    }
+
+    @Test
+    fun refreshKeepsSelectedJourneyWhenDelayChanges() {
+        fun parse(s: String) = MotisPlanParser.parse(s, "Ziel", 51.7, 8.7, ref, berlin)
+        val selected = parse(json).first()
+        val later = parse(json.replace("2026-11-23T08:12:00Z", "2026-11-23T08:15:00Z"))
+        val other = MotisPlanParser.directWalk(51.67, 8.34, "Ziel", 51.68, 8.34, ref, berlin)
+
+        val (list, idx) = MotisPlanParser.mergeRefreshed(selected, listOf(other) + later, emptyList())!!
+        assertEquals(1, idx)
+        assertEquals(5, list[idx].firstDelayMinutes)
+        // Nur in der S-/U-Bahn-Liste vorhanden: wird angehängt
+        assertEquals(1, MotisPlanParser.mergeRefreshed(selected, listOf(other), later)!!.second)
+        assertNull(MotisPlanParser.mergeRefreshed(selected, listOf(other), emptyList()))
     }
 
     @Test

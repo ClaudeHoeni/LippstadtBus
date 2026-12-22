@@ -121,7 +121,12 @@ object MotisPlanParser {
             startMillis != null && endMillis != null -> maxOf(1, minutesBetween(startMillis, endMillis))
             else -> maxOf(1, durSec / 60)
         }
-        val delay = if (scheduledStart != null && startMillis != null) minutesBetween(scheduledStart, startMillis) else 0
+        // Negativ = fährt früher als geplant
+        val delay = if (scheduledStart != null && startMillis != null) {
+            Math.floorDiv(startMillis - scheduledStart, 60_000L).toInt()
+        } else {
+            0
+        }
 
         val info = RouteLegInfo(
             isWalk = isWalk,
@@ -143,7 +148,9 @@ object MotisPlanParser {
             distanceMeters = dist,
             points = leg.optJSONObject("legGeometry")
                 ?.let { PolylineCodec.decode(it.optString("points", ""), it.optInt("precision", 7)) }
-                .orEmpty()
+                .orEmpty(),
+            realTime = leg.optBoolean("realTime", false),
+            plannedStartTime = scheduledStart?.let { formatHhMm(it, zone) } ?: startText
         )
         return RawLeg(info, startMillis, endMillis)
     }
@@ -219,6 +226,21 @@ object MotisPlanParser {
                 if (t != 0) t else a.totalWalkMeters.compareTo(b.totalWalkMeters)
             }
         }
+
+    /**
+     * Neu geladene Verbindungen übernehmen, die gewählte dabei behalten. [extra] sind Verbindungen aus der
+     * S-/U-Bahn-Liste. Ergebnis null: der Routenplaner liefert die gewählte Verbindung nicht mehr.
+     */
+    fun mergeRefreshed(
+        selected: TransitConnection,
+        fresh: List<TransitConnection>,
+        extra: List<TransitConnection>
+    ): Pair<List<TransitConnection>, Int>? {
+        val idx = fresh.indexOfFirst { it.journeyKey == selected.journeyKey }
+        if (idx >= 0) return fresh to idx
+        val match = extra.firstOrNull { it.journeyKey == selected.journeyKey } ?: return null
+        return (fresh + match) to fresh.size
+    }
 
     fun directWalk(
         startLat: Double,
