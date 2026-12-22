@@ -30,6 +30,22 @@ fun formatTimeForSpeech(hhMm: String): String {
     return if (min == 0) "$hour Uhr" else "$hour Uhr $min"
 }
 
+/** Anzeige der Pünktlichkeit eines Abschnitts. */
+fun delayLabel(leg: RouteLegInfo): String = when {
+    !leg.realTime -> "nur Fahrplan"
+    leg.delayMinutes > 0 -> "+${leg.delayMinutes} Min (Plan ${leg.plannedStartTime})"
+    leg.delayMinutes < 0 -> "${-leg.delayMinutes} Min früher (Plan ${leg.plannedStartTime})"
+    else -> "pünktlich"
+}
+
+private fun delaySpeech(minutes: Int): String = when {
+    minutes == 0 -> ""
+    else -> {
+        val n = kotlin.math.abs(minutes)
+        ", aktuell $n ${if (n == 1) "Minute" else "Minuten"} ${if (minutes > 0) "Verspätung" else "früher"},"
+    }
+}
+
 fun buildSpokenSummary(conn: TransitConnection): String {
     val sb = StringBuilder()
     if (conn.isWalkOnly) {
@@ -42,10 +58,9 @@ fun buildSpokenSummary(conn: TransitConnection): String {
         return sanitizeTranscriptWords(sb.toString())
     }
 
-    val delayNote = if (conn.firstDelayMinutes > 0) ", aktuell ${conn.firstDelayMinutes} Minuten Verspätung" else ""
     val firstTransit = conn.firstTransitLeg
     if (firstTransit != null) {
-        sb.append("Abfahrt um ${formatTimeForSpeech(conn.firstDepartureTime)}$delayNote ")
+        sb.append("Abfahrt um ${formatTimeForSpeech(conn.firstDepartureTime)}${delaySpeech(conn.firstDelayMinutes)} ")
         sb.append("ab ${firstTransit.fromStop} mit ${firstTransit.lineName} ")
         sb.append("Richtung ${firstTransit.direction}. ")
     }
@@ -54,7 +69,7 @@ fun buildSpokenSummary(conn: TransitConnection): String {
         if (leg.isTransfer) {
             sb.append("Umstieg an ${leg.fromStop}, ${leg.durationMinutes} Minuten Übergang. ")
         } else if (!leg.isWalk && leg !== firstTransit) {
-            sb.append("Weiter um ${formatTimeForSpeech(leg.startTime)} mit ${leg.lineName} ")
+            sb.append("Weiter um ${formatTimeForSpeech(leg.startTime)}${delaySpeech(leg.delayMinutes)} mit ${leg.lineName} ")
             sb.append("Richtung ${leg.direction}. ")
         }
     }
@@ -65,7 +80,7 @@ fun buildSpokenSummary(conn: TransitConnection): String {
 }
 
 fun buildLegAnnouncement(leg: RouteLegInfo): String = sanitizeTranscriptWords(
-    "Um ${formatTimeForSpeech(leg.startTime)} ab ${leg.fromStop} mit ${leg.lineName} " +
+    "Um ${formatTimeForSpeech(leg.startTime)}${delaySpeech(leg.delayMinutes)} ab ${leg.fromStop} mit ${leg.lineName} " +
         "Richtung ${leg.direction}. Ankunft um ${formatTimeForSpeech(leg.endTime)} an ${leg.toStop}."
 )
 

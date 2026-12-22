@@ -33,7 +33,10 @@ data class RouteLegInfo(
     val durationMinutes: Int,
     val distanceMeters: Int,
     /** Streckenverlauf (lat, lon) für die Karte; leer, wenn der Routenplaner keinen liefert. */
-    val points: List<Pair<Double, Double>> = emptyList()
+    val points: List<Pair<Double, Double>> = emptyList(),
+    /** false: Zeiten stammen nur aus dem Fahrplan, eine Verspätung wäre nicht bekannt. */
+    val realTime: Boolean = false,
+    val plannedStartTime: String = startTime
 ) {
     /** Streckenverlauf, ersatzweise die gerade Linie Start–Ziel. */
     val path: List<Pair<Double, Double>>
@@ -62,7 +65,14 @@ data class TransitConnection(
     val legs: List<RouteLegInfo>
 ) {
     val firstTransitLeg: RouteLegInfo?
-        get() = legs.firstOrNull { !it.isWalk && !it.isTransfer }
+        get() = transitLegs.firstOrNull()
+
+    val transitLegs: List<RouteLegInfo>
+        get() = legs.filter { !it.isWalk && !it.isTransfer }
+
+    /** Erkennt dieselbe Verbindung wieder, auch wenn sich die Verspätung geändert hat. */
+    val journeyKey: String
+        get() = transitLegs.joinToString("|") { "${it.lineName} ${it.fromStop} ${it.plannedStartTime}" }
 }
 
 data class AppUpdateInfo(
