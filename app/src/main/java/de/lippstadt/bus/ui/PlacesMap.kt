@@ -27,7 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,13 +49,15 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.doOnLayout
 import de.lippstadt.bus.data.GeoCandidate
 import de.lippstadt.bus.data.RouteLegInfo
+import de.lippstadt.bus.data.RouteView
 import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.WalkRoute
 import de.lippstadt.bus.data.formatDistance
-import de.lippstadt.bus.data.headingUpView
+import de.lippstadt.bus.data.routeView
 import org.osmdroid.views.overlay.Polyline
 import de.lippstadt.bus.data.distanceMeters
 import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
@@ -62,6 +68,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.TileSystem
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import java.io.File
 import kotlin.math.cos
@@ -74,7 +81,7 @@ private fun dotIcon(color: Int, sizePx: Int, strokeColor: Int) = GradientDrawabl
     setSize(sizePx, sizePx)
 }
 
-/** Pfeil nach oben. Die Wegkarte ist so gedreht, dass oben die erste Gehrichtung liegt. */
+/** Pfeil nach oben; der Marker dreht ihn in die Gehrichtung. */
 private fun arrowIcon(context: Context, sizePx: Int): BitmapDrawable {
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val s = sizePx.toFloat()
@@ -108,8 +115,11 @@ private fun createMapView(context: Context): MapView {
     }
 }
 
-/** Zeichnet den Weg: Fahrten durchgezogen orange, Fußwege gestrichelt violett. */
-private fun MapView.addRoute(legs: List<RouteLegInfo>) {
+/**
+ * Zeichnet den Weg: Fahrten durchgezogen orange, Fußwege gestrichelt violett. Mit [walkBearing] sitzt am
+ * Standort [user] (sonst am Start) ein Pfeil in Gehrichtung.
+ */
+private fun MapView.addRoute(legs: List<RouteLegInfo>, walkBearing: Float?, user: GeoPoint?) {
     val density = context.resources.displayMetrics.density
     val paths = legs.map { leg -> leg to leg.path.map { (la, lo) -> GeoPoint(la, lo) } }.filter { it.second.size > 1 }
     paths.forEach { (leg, points) ->
@@ -117,8 +127,10 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>) {
         overlays.add(Polyline(this).apply {
             setPoints(points)
             infoWindow = null
+            setOnClickListener { _, _, _ -> false } // Tipp an die Karte durchreichen
             outlinePaint.color = (if (walk) AppColors.Violet else AppColors.OrangeDark).toArgb()
             outlinePaint.strokeWidth = 5 * density
+            outlinePaint.strokeJoin = Paint.Join.ROUND
             if (walk) outlinePaint.pathEffect = DashPathEffect(floatArrayOf(7 * density, 5 * density), 0f)
         })
     }
@@ -126,32 +138,66 @@ private fun MapView.addRoute(legs: List<RouteLegInfo>) {
     // Start zuletzt, damit der Richtungspfeil nicht verdeckt wird
     stops.withIndex().reversed().forEach { (idx, gp) ->
         overlays.add(Marker(this).apply {
-            position = gp
+            position = if (idx == 0 && walkBearing != null && user != null) user else gp
             icon = when (idx) {
-                0 -> arrowIcon(context, (34 * density).toInt())
+                0 -> if (walkBearing != null) {
+                    // Flach auf der Karte: dreht sich mit ihr. osmdroid zählt die Drehung gegen den Uhrzeigersinn.
+                    isFlat = true
+                    rotation = -walkBearing
+                    arrowIcon(context, (34 * density).toInt())
+                } else {
+                    dotIcon(AppColors.Success.toArgb(), (16 * density).toInt(), android.graphics.Color.WHITE)
+                }
                 stops.lastIndex -> dotIcon(AppColors.Pink.toArgb(), (18 * density).toInt(), android.graphics.Color.WHITE)
                 else -> dotIcon(AppColors.Orange.toArgb(), (12 * density).toInt(), android.graphics.Color.WHITE)
             }
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setInfoWindow(null)
+            setOnMarkerClickListener { _, _ -> false } // Tipp an die Karte durchreichen
         })
     }
 }
 
-/** Zeigt den ganzen Weg, gedreht: oben liegt die Richtung, in die man zuerst gehen muss. */
-private fun MapView.fitRoute(legs: List<RouteLegInfo>, borderDp: Int) = doOnLayout {
-    val border = (2 * borderDp * resources.displayMetrics.density).toInt()
-    val view = headingUpView(legs.flatMap { it.path }, width - border, height - border) ?: return@doOnLayout
+/** Rund zwei Straßenzüge in jede Richtung. */
+private const val NEAR_RADIUS_M = 200.0
+
+/** Zeigt den Nahbereich um den Standort [user] (sonst den Start) oder, ohne [near], den ganzen Weg. */
+private fun MapView.fitRoute(legs: List<RouteLegInfo>, near: Boolean, user: GeoPoint?) = doOnLayout {
+    val path = legs.flatMap { it.path }
+    val size = minOf(width, height)
+    val border = (40 * resources.displayMetrics.density).toInt()
+    val overview = routeView(path, size - border) ?: return@doOnLayout
+    val view = if (near) {
+        RouteView(user?.latitude ?: path.first().first, user?.longitude ?: path.first().second, 2 * NEAR_RADIUS_M / size)
+    } else {
+        overview
+    }
     val equatorMeters = 40_075_017.0
     val zoom = log2(equatorMeters * cos(Math.toRadians(view.lat)) / (TileSystem.getTileSize() * maxOf(view.metersPerPixel, 0.1)))
-    mapOrientation = -view.bearing
     controller.setZoom(minOf(zoom, 18.0))
     controller.setCenter(GeoPoint(view.lat, view.lon))
 }
 
-/** Kleine Vorschaukarte des vorgeschlagenen Weges. Antippen öffnet die große Karte. */
+/** Dreht die Karte mit dem Handy: oben liegt, wohin man schaut. Ohne Kompass-Sensor bleibt Norden oben. */
 @Composable
-fun RouteMiniMap(legs: List<RouteLegInfo>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun RotateWithCompass(mapView: MapView) {
+    val azimuth = rememberDeviceAzimuth() ?: 0f
+    LaunchedEffect(azimuth) { mapView.mapOrientation = -azimuth }
+}
+
+/**
+ * Kleine Karte des vorgeschlagenen Weges, Start im Nahbereich. 1. Tipp: Übersicht, 2. Tipp: große Karte,
+ * 3. Tipp (auf die große Karte): schließt sie, hier steht dann wieder der Nahbereich.
+ */
+@Composable
+fun RouteMiniMap(
+    legs: List<RouteLegInfo>,
+    walkBearing: Float?,
+    userLat: Double?,
+    userLon: Double?,
+    onOpenBigMap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val mapView = remember { createMapView(context) }
     DisposableEffect(Unit) {
@@ -161,16 +207,36 @@ fun RouteMiniMap(legs: List<RouteLegInfo>, onClick: () -> Unit, modifier: Modifi
             mapView.onDetach()
         }
     }
-    LaunchedEffect(legs) {
+    RotateWithCompass(mapView)
+    var near by rememberSaveable { mutableStateOf(true) }
+    val nextStep = if (near) "Übersicht" else "große Karte"
+    val user = if (userLat != null && userLon != null) GeoPoint(userLat, userLon) else null
+    // In der Übersicht den Ausschnitt nicht bei jeder Bewegung neu setzen
+    LaunchedEffect(legs, near, user.takeIf { near }) { mapView.fitRoute(legs, near, user) }
+    LaunchedEffect(legs, walkBearing, user) {
         mapView.overlays.clear()
-        mapView.addRoute(legs)
-        mapView.fitRoute(legs, borderDp = 20)
+        mapView.addRoute(legs, walkBearing, user)
         mapView.invalidate()
     }
-    Box(modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))) {
+    Box(modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(14.dp))) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
         // Liegt über der Karte: fängt Tippen ab, damit das Scrollen der Seite nicht an der Karte hängen bleibt
-        Box(Modifier.matchParentSize().clickable(onClickLabel = "Große Karte öffnen", onClick = onClick))
+        Box(Modifier.matchParentSize().clickable(onClickLabel = "$nextStep zeigen") {
+            if (!near) onOpenBigMap()
+            near = !near
+        })
+        Text(
+            (if (near) "Nahbereich" else "Übersicht") + " · Tippen: $nextStep",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AppColors.Text,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(AppColors.Card.copy(alpha = 0.85f))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
         Text(
             "© OpenStreetMap",
             fontSize = 9.sp,
@@ -185,7 +251,8 @@ fun RouteMiniMap(legs: List<RouteLegInfo>, onClick: () -> Unit, modifier: Modifi
 
 /**
  * Vollbild-Karte (OpenStreetMap) mit eigenem Standort und ALLEN gefundenen Zielen als Marker.
- * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung.
+ * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung,
+ * und Tippen auf eine freie Stelle schließt sie.
  */
 @Composable
 fun PlacesMapDialog(
@@ -195,6 +262,7 @@ fun PlacesMapDialog(
     userLon: Double?,
     walkRoute: WalkRoute?,
     route: TransitConnection?,
+    walkBearing: Float?,
     onSelect: (Int) -> Unit,
     onViewportChanged: (lat: Double, lon: Double, radiusMeters: Int) -> Unit,
     onGoogleMaps: () -> Unit,
@@ -235,12 +303,20 @@ fun PlacesMapDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        if (route != null) RotateWithCompass(mapView)
         Box(Modifier.fillMaxSize().background(AppColors.Background)) {
             AndroidView(
                 factory = { mapView },
                 modifier = Modifier.fillMaxSize(),
                 update = { map ->
                     map.overlays.clear()
+                    if (route != null) map.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                            onClose()
+                            return true
+                        }
+                        override fun longPressHelper(p: GeoPoint?): Boolean = false
+                    }))
                     // Fußweg zum gewählten Ziel
                     if (route == null) walkRoute?.let { r ->
                         map.overlays.add(Polyline(map).apply {
@@ -284,10 +360,11 @@ fun PlacesMapDialog(
                     }
                     // Zuletzt, damit der Weg über den Zielmarkern liegt; Ausschnitt nur bei neuem Weg setzen
                     route?.let { r ->
-                        map.addRoute(r.legs)
+                        val user = if (userLat != null && userLon != null) GeoPoint(userLat, userLon) else null
+                        map.addRoute(r.legs, walkBearing, user)
                         if (fittedRoute[0] != r) {
                             fittedRoute[0] = r
-                            map.fitRoute(r.legs, borderDp = 90)
+                            map.fitRoute(r.legs, near = false, user)
                         }
                     }
                     if (!zoomedOnce[0]) map.post {
@@ -354,7 +431,8 @@ fun PlacesMapDialog(
                         color = AppColors.Orange
                     )
                     Text(
-                        "${places.size} Ziele markiert · Herauszoomen lädt weitere · Marker antippen zum Auswählen",
+                        if (route != null) "Karte antippen: zurück zum Nahbereich"
+                        else "${places.size} Ziele markiert · Herauszoomen lädt weitere · Marker antippen zum Auswählen",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextMuted
                     )
