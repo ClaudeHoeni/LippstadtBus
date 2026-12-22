@@ -57,4 +57,15 @@ class GeoRankingTest {
         val stop = GeoCandidate("Berlinickeplatz (Berlin)", "12103 Tempelhof-Schöneberg, Tempelhof", 52.46582, 13.378505, isStop = true)
         assertEquals(listOf(stop), GeoRanking.rank(listOf(stop), "Berlinickeplatz", 52.5030, 13.4690))
     }
+
+    @Test
+    fun stationBeatsDistrictOfSameName() {
+        val district = GeoCandidate("Friedrichsfelde Ost", "12681 Marzahn", 52.5206, 13.5309)
+        val station = GeoCandidate("S Friedrichsfelde Ost (Berlin)", "10315 Lichtenberg", 52.5135, 13.5191, isStop = true)
+        for (q in listOf("Friedrichsfelde Ost", "friedrichsfelde-ost", "S Friedrichsfelde Ost")) {
+            for ((lat, lon) in listOf(52.525 to 13.505, 52.5225 to 13.53, 52.466 to 13.379)) {
+                assertEquals(q, station, GeoRanking.rank(listOf(district, station), q, lat, lon, "Berlin").first())
+            }
+        }
+    }
 }

@@ -28,17 +28,22 @@ object GeoRanking {
         val maxLocal = maxLocalMeters
         val exactMax = maxOf(EXACT_MAX_M, maxLocalMeters)
         if (raw.isEmpty()) return raw
-        val lowerQuery = query.lowercase(Locale.GERMANY).trim()
+        val lowerQuery = query.lowercase(Locale.GERMANY).trim().replace(RAIL_PREFIX, "")
         fun dist(c: GeoCandidate) = distanceMeters(biasLat, biasLon, c.lat, c.lon)
 
         val queryTokens = tokens(lowerQuery)
+
+        fun isExact(c: GeoCandidate): Boolean =
+            tokens(c.name) == queryTokens || tokens(plainName(c.name)) == queryTokens
 
         fun score(c: GeoCandidate): Int {
             // Nur ganze Wörter zählen: "Erwitte" darf nicht "Erwitter Straße" treffen.
             val nameTokens = tokens(c.name)
             val fullTokens = nameTokens + tokens(c.areaLabel)
             val exact = when {
-                nameTokens == queryTokens -> 40
+                // Der Bahnhof "S Friedrichsfelde Ost (Berlin)" zählt vor dem gleichnamigen Ortsteil.
+                c.isStop && isExact(c) -> 50
+                isExact(c) -> 40
                 nameTokens.containsAll(queryTokens) -> 25
                 else -> 0
             }
@@ -78,7 +83,7 @@ object GeoRanking {
             val cityLower = city.lowercase(Locale.GERMANY)
             fun localScore(c: GeoCandidate): Double {
                 val inCity = cityLower.isNotBlank() && cityLower in (tokens(c.name) + tokens(c.areaLabel))
-                val exactName = tokens(c.name) == queryTokens
+                val exactName = isExact(c)
                 // Exakter Name (z. B. Ort "Erwitte") schlägt Teiltreffer ("Erwitte - Verl"); Nähe max. 30 Punkte.
                 return score(c) + (if (exactName) 30 else 0) + (if (inCity) 10 else 0) -
                     minOf(30.0, dist(c) / 250.0)
@@ -88,9 +93,15 @@ object GeoRanking {
         return candidates
     }
 
+    private val RAIL_PREFIX = Regex("^(S\\+U|S|U)\\s+", RegexOption.IGNORE_CASE)
+
+    /** "S Südkreuz Bhf (Berlin)" -> "Südkreuz". */
+    internal fun plainName(name: String): String =
+        name.replace(Regex("\\(.*?\\)"), "").trim().replace(RAIL_PREFIX, "").replace(Regex("\\s+Bhf$"), "")
+
     /** "Berlinickeplatz (Berlin)" -> "Berlinickeplatz", "Lippstadt, Tivoli" -> "Tivoli". */
     internal fun nameCore(name: String): String =
-        name.replace(Regex("\\(.*?\\)"), "").let { if (it.contains(", ")) it.substringAfter(", ") else it }.trim()
+        plainName(name).let { if (it.contains(", ")) it.substringAfter(", ") else it }.trim()
 
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
 

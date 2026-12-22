@@ -48,7 +48,7 @@ object StopMatch {
 
     /** Vergleicht mit dem ganzen Namen und mit Teilen davon ("S Südkreuz Bhf" -> "Südkreuz"). */
     private fun score(name: String, query: String): Double {
-        val plain = name.replace(Regex("\\(.*?\\)"), "")
+        val plain = GeoRanking.plainName(name)
         val whole = maxOf(similarity(key(plain), query), similarity(key(GeoRanking.nameCore(name)), query))
         val words = GeoRanking.tokens(plain)
         val part = words.indices.maxOfOrNull { from ->
