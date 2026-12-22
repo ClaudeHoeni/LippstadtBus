@@ -50,6 +50,7 @@ import androidx.core.view.doOnLayout
 import de.lippstadt.bus.data.GeoCandidate
 import de.lippstadt.bus.data.RouteLegInfo
 import de.lippstadt.bus.data.RouteView
+import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.WalkRoute
 import de.lippstadt.bus.data.formatDistance
 import de.lippstadt.bus.data.routeView
@@ -180,13 +181,17 @@ private fun RotateWithCompass(mapView: MapView) {
     LaunchedEffect(azimuth) { mapView.mapOrientation = -azimuth }
 }
 
-/** Kleine Karte des vorgeschlagenen Weges. Antippen wechselt zwischen Nahbereich und Übersicht. */
+/**
+ * Kleine Karte des vorgeschlagenen Weges, Start im Nahbereich. 1. Tipp: Übersicht, 2. Tipp: Nahbereich,
+ * 3. Tipp: große Karte, danach von vorn.
+ */
 @Composable
 fun RouteMiniMap(
     legs: List<RouteLegInfo>,
     walkBearing: Float?,
     userLat: Double?,
     userLon: Double?,
+    onOpenBigMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -199,7 +204,9 @@ fun RouteMiniMap(
         }
     }
     RotateWithCompass(mapView)
-    var near by rememberSaveable { mutableStateOf(true) }
+    var taps by rememberSaveable { mutableStateOf(0) }
+    val near = taps != 1
+    val nextStep = listOf("Übersicht", "Nahbereich", "große Karte")[taps]
     val user = if (userLat != null && userLon != null) GeoPoint(userLat, userLon) else null
     // In der Übersicht den Ausschnitt nicht bei jeder Bewegung neu setzen
     LaunchedEffect(legs, near, user.takeIf { near }) { mapView.fitRoute(legs, near, user) }
@@ -211,9 +218,12 @@ fun RouteMiniMap(
     Box(modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(14.dp))) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
         // Liegt über der Karte: fängt Tippen ab, damit das Scrollen der Seite nicht an der Karte hängen bleibt
-        Box(Modifier.matchParentSize().clickable(onClickLabel = if (near) "Übersicht zeigen" else "Nahbereich zeigen") { near = !near })
+        Box(Modifier.matchParentSize().clickable(onClickLabel = "$nextStep zeigen") {
+            if (taps == 2) onOpenBigMap()
+            taps = (taps + 1) % 3
+        })
         Text(
-            if (near) "Nahbereich · Tippen: Übersicht" else "Übersicht · Tippen: Nahbereich",
+            (if (near) "Nahbereich" else "Übersicht") + " · Tippen: $nextStep",
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             color = AppColors.Text,
@@ -238,7 +248,7 @@ fun RouteMiniMap(
 
 /**
  * Vollbild-Karte (OpenStreetMap) mit eigenem Standort und ALLEN gefundenen Zielen als Marker.
- * Tippen auf einen Marker wählt dieses Ziel.
+ * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung.
  */
 @Composable
 fun PlacesMapDialog(
@@ -247,6 +257,8 @@ fun PlacesMapDialog(
     userLat: Double?,
     userLon: Double?,
     walkRoute: WalkRoute?,
+    route: TransitConnection?,
+    walkBearing: Float?,
     onSelect: (Int) -> Unit,
     onViewportChanged: (lat: Double, lon: Double, radiusMeters: Int) -> Unit,
     onGoogleMaps: () -> Unit,
@@ -256,6 +268,7 @@ fun PlacesMapDialog(
     val density = context.resources.displayMetrics.density
     val mapView = remember { createMapView(context).apply { setMultiTouchControls(true) } }
     val zoomedOnce = remember { booleanArrayOf(false) }
+    val fittedRoute = remember { arrayOfNulls<TransitConnection>(1) }
     val viewportCallback = rememberUpdatedState(onViewportChanged)
     DisposableEffect(Unit) {
         // Beim Verschieben/Herauszoomen weitere Treffer im sichtbaren Bereich nachladen
@@ -286,6 +299,7 @@ fun PlacesMapDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        if (route != null) RotateWithCompass(mapView)
         Box(Modifier.fillMaxSize().background(AppColors.Background)) {
             AndroidView(
                 factory = { mapView },
@@ -293,7 +307,7 @@ fun PlacesMapDialog(
                 update = { map ->
                     map.overlays.clear()
                     // Fußweg zum gewählten Ziel
-                    walkRoute?.let { r ->
+                    if (route == null) walkRoute?.let { r ->
                         map.overlays.add(Polyline(map).apply {
                             setPoints(r.points.map { (la, lo) -> GeoPoint(la, lo) })
                             outlinePaint.color = AppColors.Orange.toArgb()
@@ -333,9 +347,20 @@ fun PlacesMapDialog(
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         })
                     }
+                    // Zuletzt, damit der Weg über den Zielmarkern liegt; Ausschnitt nur bei neuem Weg setzen
+                    route?.let { r ->
+                        val user = if (userLat != null && userLon != null) GeoPoint(userLat, userLon) else null
+                        map.addRoute(r.legs, walkBearing, user)
+                        if (fittedRoute[0] != r) {
+                            fittedRoute[0] = r
+                            map.fitRoute(r.legs, near = false, user)
+                        }
+                    }
                     if (!zoomedOnce[0]) map.post {
                         zoomedOnce[0] = true
-                        if (points.size >= 2) {
+                        if (route != null) {
+                            // Ausschnitt setzt fitRoute
+                        } else if (points.size >= 2) {
                             map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, (60 * density).toInt())
                         } else if (points.size == 1) {
                             map.controller.setZoom(16.0)
@@ -387,7 +412,8 @@ fun PlacesMapDialog(
                         Text(p.areaLabel, style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
                     }
                     Text(
-                        walkRoute?.let { "🚶 Fußweg ${formatDistance(it.distanceMeters)} · ca. ${it.durationMinutes} Min" }
+                        if (route != null) "${route.summaryLines} · ab ${route.firstDepartureTime} · an ${route.finalArrivalTime}"
+                        else walkRoute?.let { "🚶 Fußweg ${formatDistance(it.distanceMeters)} · ca. ${it.durationMinutes} Min" }
                             ?: "Fußweg wird berechnet …",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,

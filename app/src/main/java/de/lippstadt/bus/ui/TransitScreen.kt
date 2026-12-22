@@ -93,6 +93,8 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
     var askedLocation by rememberSaveable { mutableStateOf(false) }
     var showMapChoice by remember { mutableStateOf(false) }
     var showOsmMap by remember { mutableStateOf(false) }
+    // true: große Karte zeigt die vorgeschlagene Verbindung (aus der Vorschaukarte geöffnet) statt des Fußwegs
+    var mapShowsRoute by remember { mutableStateOf(false) }
 
     fun hasAudio() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
@@ -170,7 +172,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill(
                         "OpenStreetMap – alle Ziele markiert",
-                        onClick = { showMapChoice = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
+                        onClick = { showMapChoice = false; mapShowsRoute = false; showOsmMap = true; vm.loadWalkRoute(vm.selectedPlace) },
                         filled = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -204,6 +206,8 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             userLat = vm.userLocation?.lat,
             userLon = vm.userLocation?.lon,
             walkRoute = vm.walkRoute,
+            route = conn.takeIf { mapShowsRoute },
+            walkBearing = walkBearing,
             onSelect = { vm.selectPlace(it); vm.loadWalkRoute(it) },
             onViewportChanged = { lat, lon, r -> vm.loadMoreAround(lat, lon, r) },
             onGoogleMaps = { openGoogle() },
@@ -300,6 +304,7 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
                     userLat = loc?.lat,
                     userLon = loc?.lon,
                     destinationLabel = place?.fullDisplay,
+                    onOpenBigMap = { mapShowsRoute = true; showOsmMap = true },
                     onSpeakLeg = { vm.speak(buildLegAnnouncement(it)) },
                     onAlarm = { mins ->
                         vm.postStatus(
@@ -755,6 +760,7 @@ private fun ConnectionCard(
     userLat: Double?,
     userLon: Double?,
     destinationLabel: String?,
+    onOpenBigMap: () -> Unit,
     onSpeakLeg: (RouteLegInfo) -> Unit,
     onAlarm: (Int) -> Unit,
     onOpenMap: (Double?, Double?, String) -> Unit
@@ -812,7 +818,7 @@ private fun ConnectionCard(
                 Text(it, style = MaterialTheme.typography.titleMedium, color = AppColors.Text)
                 VSpace(8.dp)
             }
-            RouteMiniMap(conn.legs, walkBearing, userLat, userLon)
+            RouteMiniMap(conn.legs, walkBearing, userLat, userLon, onOpenBigMap)
         }
 
         if (!conn.isWalkOnly) {
