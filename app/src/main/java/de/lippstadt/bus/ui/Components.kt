@@ -24,6 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +59,34 @@ fun DarkCard(
     }
 }
 
+/** Karte, deren Inhalt sich über die Überschrift ein- und ausklappen lässt. */
+@Composable
+fun CollapsibleCard(
+    title: String,
+    color: Color = AppColors.Orange,
+    initiallyOpen: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var open by rememberSaveable { mutableStateOf(initiallyOpen) }
+    DarkCard(contentPadding = contentPadding) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (open) "Einklappen" else "Ausklappen") { open = !open }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionLabel(title, color, Modifier.weight(1f))
+            Text(if (open) "▲" else "▼", color = color, fontWeight = FontWeight.Bold)
+        }
+        if (open) {
+            VSpace(8.dp)
+            content()
+        }
+    }
+}
+
 /** Karte mit großem orangefarbenen Kreis-Button, der rechts über den Rand ragt (wie in der Vorlage). */
 @Composable
 fun ActionCard(
@@ -64,6 +96,8 @@ fun ActionCard(
     circleColor: Color = AppColors.Orange,
     circleEnabled: Boolean = true,
     circleContent: @Composable () -> Unit,
+    /** Optionaler zweiter Kreis links neben dem ersten. */
+    secondCircle: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Box(modifier = modifier.fillMaxWidth()) {
@@ -71,9 +105,12 @@ fun ActionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(end = 26.dp),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 50.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, bottom = 16.dp, end = if (secondCircle != null) 122.dp else 50.dp),
             content = content
         )
+        if (secondCircle != null) {
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 72.dp)) { secondCircle() }
+        }
         OrangeCircle(
             onClick = onCircleClick,
             contentDescription = circleContentDescription,

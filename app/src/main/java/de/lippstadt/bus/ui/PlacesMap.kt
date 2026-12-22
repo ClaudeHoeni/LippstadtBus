@@ -1,13 +1,17 @@
 package de.lippstadt.bus.ui
 
+import android.content.Context
+import android.graphics.DashPathEffect
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -17,20 +21,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.doOnLayout
 import de.lippstadt.bus.data.GeoCandidate
+import de.lippstadt.bus.data.RouteLegInfo
+import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.WalkRoute
 import de.lippstadt.bus.data.formatDistance
 import org.osmdroid.views.overlay.Polyline
@@ -55,9 +65,89 @@ private fun dotIcon(color: Int, sizePx: Int, strokeColor: Int) = GradientDrawabl
     setSize(sizePx, sizePx)
 }
 
+private fun createMapView(context: Context): MapView {
+    Configuration.getInstance().apply {
+        userAgentValue = context.packageName
+        osmdroidBasePath = File(context.cacheDir, "osmdroid")
+        osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
+    }
+    return MapView(context).apply {
+        setTileSource(TileSourceFactory.MAPNIK)
+        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+    }
+}
+
+/** Zeichnet den Weg: Fahrten durchgezogen orange, Fußwege gestrichelt violett. Liefert alle Punkte. */
+private fun MapView.addRoute(legs: List<RouteLegInfo>): List<GeoPoint> {
+    val density = context.resources.displayMetrics.density
+    val paths = legs.map { leg -> leg to leg.path.map { (la, lo) -> GeoPoint(la, lo) } }.filter { it.second.size > 1 }
+    paths.forEach { (leg, points) ->
+        val walk = leg.isWalk || leg.isTransfer
+        overlays.add(Polyline(this).apply {
+            setPoints(points)
+            infoWindow = null
+            outlinePaint.color = (if (walk) AppColors.Violet else AppColors.OrangeDark).toArgb()
+            outlinePaint.strokeWidth = 5 * density
+            if (walk) outlinePaint.pathEffect = DashPathEffect(floatArrayOf(7 * density, 5 * density), 0f)
+        })
+    }
+    val stops = paths.map { it.second.first() } + listOfNotNull(paths.lastOrNull()?.second?.last())
+    stops.forEachIndexed { idx, gp ->
+        val (color, size) = when (idx) {
+            0 -> AppColors.Success to 16
+            stops.lastIndex -> AppColors.Pink to 18
+            else -> AppColors.Orange to 12
+        }
+        overlays.add(Marker(this).apply {
+            position = gp
+            icon = dotIcon(color.toArgb(), (size * density).toInt(), android.graphics.Color.WHITE)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setInfoWindow(null)
+        })
+    }
+    return paths.flatMap { it.second }
+}
+
+/** Kleine Vorschaukarte des vorgeschlagenen Weges. Antippen öffnet die große Karte. */
+@Composable
+fun RouteMiniMap(legs: List<RouteLegInfo>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val mapView = remember { createMapView(context) }
+    DisposableEffect(Unit) {
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onDetach()
+        }
+    }
+    LaunchedEffect(legs) {
+        mapView.overlays.clear()
+        val points = mapView.addRoute(legs)
+        if (points.isNotEmpty()) mapView.doOnLayout {
+            val border = (24 * context.resources.displayMetrics.density).toInt()
+            mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, border)
+        }
+        mapView.invalidate()
+    }
+    Box(modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(14.dp))) {
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+        // Liegt über der Karte: fängt Tippen ab, damit das Scrollen der Seite nicht an der Karte hängen bleibt
+        Box(Modifier.matchParentSize().clickable(onClickLabel = "Große Karte öffnen", onClick = onClick))
+        Text(
+            "© OpenStreetMap",
+            fontSize = 9.sp,
+            color = AppColors.Background,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .background(Color.White.copy(alpha = 0.7f))
+                .padding(horizontal = 4.dp)
+        )
+    }
+}
+
 /**
  * Vollbild-Karte (OpenStreetMap) mit eigenem Standort und ALLEN gefundenen Zielen als Marker.
- * Tippen auf einen Marker wählt dieses Ziel.
+ * Tippen auf einen Marker wählt dieses Ziel. Mit [route] zeigt sie statt des Fußwegs die Verbindung.
  */
 @Composable
 fun PlacesMapDialog(
@@ -66,6 +156,7 @@ fun PlacesMapDialog(
     userLat: Double?,
     userLon: Double?,
     walkRoute: WalkRoute?,
+    route: TransitConnection?,
     onSelect: (Int) -> Unit,
     onViewportChanged: (lat: Double, lon: Double, radiusMeters: Int) -> Unit,
     onGoogleMaps: () -> Unit,
@@ -73,18 +164,7 @@ fun PlacesMapDialog(
 ) {
     val context = LocalContext.current
     val density = context.resources.displayMetrics.density
-    val mapView = remember {
-        Configuration.getInstance().apply {
-            userAgentValue = context.packageName
-            osmdroidBasePath = File(context.cacheDir, "osmdroid")
-            osmdroidTileCache = File(context.cacheDir, "osmdroid/tiles")
-        }
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-        }
-    }
+    val mapView = remember { createMapView(context).apply { setMultiTouchControls(true) } }
     val zoomedOnce = remember { booleanArrayOf(false) }
     val viewportCallback = rememberUpdatedState(onViewportChanged)
     DisposableEffect(Unit) {
@@ -123,7 +203,7 @@ fun PlacesMapDialog(
                 update = { map ->
                     map.overlays.clear()
                     // Fußweg zum gewählten Ziel
-                    walkRoute?.let { r ->
+                    if (route == null) walkRoute?.let { r ->
                         map.overlays.add(Polyline(map).apply {
                             setPoints(r.points.map { (la, lo) -> GeoPoint(la, lo) })
                             outlinePaint.color = AppColors.Orange.toArgb()
@@ -162,6 +242,14 @@ fun PlacesMapDialog(
                             icon = dotIcon(AppColors.Success.toArgb(), (18 * density).toInt(), android.graphics.Color.WHITE)
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         })
+                    }
+                    // Zuletzt, damit der Weg über den Zielmarkern liegt; Ausschnitt dann nur auf den Weg
+                    route?.let { r ->
+                        val routePoints = map.addRoute(r.legs)
+                        if (routePoints.isNotEmpty()) {
+                            points.clear()
+                            points += routePoints
+                        }
                     }
                     if (!zoomedOnce[0]) map.post {
                         zoomedOnce[0] = true
@@ -217,7 +305,8 @@ fun PlacesMapDialog(
                         Text(p.areaLabel, style = MaterialTheme.typography.bodySmall, color = AppColors.TextMuted)
                     }
                     Text(
-                        walkRoute?.let { "🚶 Fußweg ${formatDistance(it.distanceMeters)} · ca. ${it.durationMinutes} Min" }
+                        if (route != null) "${route.summaryLines} · ab ${route.firstDepartureTime} · an ${route.finalArrivalTime}"
+                        else walkRoute?.let { "🚶 Fußweg ${formatDistance(it.distanceMeters)} · ca. ${it.durationMinutes} Min" }
                             ?: "Fußweg wird berechnet …",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
