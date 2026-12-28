@@ -561,14 +561,16 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     val pool = if (category.isTransitStopSearch) pois else pois.filter { !it.isStop }.ifEmpty { pois }
                     val sorted = pool.sortedBy { distanceMeters(centerLat, centerLon, it.lat, it.lon) }
-                    if (sorted.isEmpty()) {
+                    val main = TransitApi.findMainPlace(category, centerLat, centerLon, city, anchor, radiusKm * 1000)
+                    if (sorted.isEmpty() && main == null) {
                         status = "Keine ${category.label} im Umkreis von $radiusKm km gefunden. " +
                             "Evtl. liegt der Ort außerhalb – Radius vergrößern oder mit Ort suchen, z. B. „${category.label} am Markt“."
                         offerWider(raw, radiusKm)
                         return@launch
                     }
-                    places = sorted
-                    loadRoute(loc, sorted.first())
+                    places = if (main == null) sorted
+                    else listOf(main) + sorted.filterNot { it.name.contains(category.mainName.orEmpty(), ignoreCase = true) }
+                    loadRoute(loc, places.first())
                 } else {
                     if (parsed.isStreet) {
                         status = "Suche Straße „$destText“ …"

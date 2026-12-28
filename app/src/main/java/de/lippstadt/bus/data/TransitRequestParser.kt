@@ -17,7 +17,9 @@ data class PoiCategory(
      * Küchen-Suche (Inder, Italiener …): Namensmuster für die schnelle Umkreissuche, die keine
      * Küche kennt. Overpass sucht parallel direkt nach "cuisine".
      */
-    val nameRegex: String? = null
+    val nameRegex: String? = null,
+    /** Gibt es diesen Ort in der Stadt, ist er gemeint, auch wenn ein anderer näher liegt. */
+    val mainName: String? = null
 )
 
 data class ParsedVoiceQuery(
@@ -125,7 +127,7 @@ private val POI_RULES = listOf(
     PoiRule(rx("toilette|wc|klo"), PoiCategory("Toilette / WC", listOf("""["amenity"="toilets"]"""), "WC")),
     PoiRule(
         rx("friedhof|hauptfriedhof|grab|beerdigung"),
-        PoiCategory("Friedhof", listOf("""["landuse"="cemetery"]""", """["amenity"="grave_yard"]"""), "Friedhof")
+        PoiCategory("Friedhof", listOf("""["landuse"="cemetery"]""", """["amenity"="grave_yard"]"""), "Friedhof", mainName = "Hauptfriedhof")
     ),
     PoiRule(rx("friseur|frisör|frisoer|haare\\s+schneiden"), PoiCategory("Friseur", listOf("""["shop"="hairdresser"]"""), "Friseur")),
     PoiRule(rx("krankenhaus|notaufnahme|klinikum"), PoiCategory("Krankenhaus", listOf("""["amenity"="hospital"]"""), "Krankenhaus")),

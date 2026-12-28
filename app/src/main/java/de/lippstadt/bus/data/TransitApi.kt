@@ -247,6 +247,21 @@ object TransitApi {
         dedupe(listOfNotNull(stop) + ranked, minMeters = 300.0)
     }
 
+    /**
+     * Der Hauptort einer Kategorie ("Friedhof" -> "Lippstadt, Hauptfriedhof"), falls es ihn im Umkreis gibt.
+     * Mit [anchor] nur, wenn er dort liegt: "Friedhof in Cappel" meint den Friedhof in Cappel.
+     */
+    suspend fun findMainPlace(
+        category: PoiCategory, lat: Double, lon: Double, city: String, anchor: String?, radiusMeters: Int
+    ): GeoCandidate? {
+        val name = category.mainName ?: return null
+        return geocode(name, lat, lon, anchor ?: city, radiusMeters).firstOrNull {
+            it.name.contains(name, ignoreCase = true) &&
+                (anchor == null || "${it.name} ${it.areaLabel}".contains(anchor, ignoreCase = true)) &&
+                distanceMeters(lat, lon, it.lat, it.lon) <= radiusMeters
+        }
+    }
+
     /** Heißt eine Haltestelle wie [place], ist sie das Ziel (Chris' Wunsch, gilt für Orte, Plätze und Straßen). */
     private fun stopNamedLike(place: GeoCandidate): GeoCandidate? {
         if (place.isStop) return null
