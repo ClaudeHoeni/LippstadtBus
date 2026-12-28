@@ -212,20 +212,36 @@ object MotisPlanParser {
         return if (a != null && b != null) maxOf(1, minutesBetween(a, b)) else 1
     }
 
+    /** Ab so viel Mehrweg zu Fuß (gut 6 Min.) lohnt sich ein Umstieg. */
+    private const val LONG_EXTRA_WALK_METERS = 500
+
     /**
-     * Früheste Ankunft zuerst; bei < 5 Min. Unterschied: weniger Umstiege, dann weniger Fußweg.
+     * Früheste Ankunft zuerst; bei < 5 Min. Unterschied gewinnt deutlich weniger Fußweg, dann weniger Umstiege.
      * Reiner Fußweg gegen ÖPNV: immer strikt nach Ankunft.
      */
-    fun sortConnections(list: List<TransitConnection>): List<TransitConnection> =
-        list.sortedWith { a, b ->
-            val arrDiffMins = (a.arrivalMillis - b.arrivalMillis) / 60_000L
-            if (kotlin.math.abs(arrDiffMins) >= 5 || a.isWalkOnly != b.isWalkOnly) {
-                a.arrivalMillis.compareTo(b.arrivalMillis)
-            } else {
-                val t = a.transfersCount.compareTo(b.transfersCount)
-                if (t != 0) t else a.totalWalkMeters.compareTo(b.totalWalkMeters)
-            }
+    fun sortConnections(list: List<TransitConnection>): List<TransitConnection> {
+        val rest = list.sortedBy { it.arrivalMillis }.toMutableList()
+        val out = mutableListOf<TransitConnection>()
+        while (rest.isNotEmpty()) {
+            val similar = rest.takeWhile { !it.isWalkOnly && it.arrivalMillis - rest.first().arrivalMillis < 5 * 60_000L }
+            val leastWalk = similar.minOfOrNull { it.totalWalkMeters } ?: 0
+            val best = similar.filter { it.totalWalkMeters < leastWalk + LONG_EXTRA_WALK_METERS }
+                .minWithOrNull(compareBy({ it.transfersCount }, { it.totalWalkMeters }))
+                ?: rest.first()
+            rest.remove(best)
+            out += best
         }
+        return out
+    }
+
+    /** Beste Verbindung beginnt mit mehr als 10 Min. Fußweg zur Haltestelle. */
+    fun startsWithLongWalk(list: List<TransitConnection>): Boolean =
+        list.firstOrNull()?.let { !it.isWalkOnly && it.legs.first().isWalk && it.legs.first().durationMinutes > 10 } == true
+
+    fun addMissing(list: List<TransitConnection>, more: List<TransitConnection>): List<TransitConnection> {
+        val known = list.map { it.journeyKey }.toSet()
+        return sortConnections(list + more.filter { it.journeyKey !in known })
+    }
 
     /**
      * Neu geladene Verbindungen übernehmen, die gewählte dabei behalten. [extra] sind Verbindungen aus der

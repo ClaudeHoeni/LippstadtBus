@@ -417,7 +417,8 @@ object TransitApi {
         destLon: Double,
         destName: String,
         preferredMode: String? = null,
-        departureMillis: Long? = null
+        departureMillis: Long? = null,
+        refresh: Boolean = false
     ): List<TransitConnection> = withContext(Dispatchers.IO) {
         val modes = when (preferredMode) {
             "BUS" -> "&transitModes=BUS"
@@ -428,11 +429,22 @@ object TransitApi {
         }
         val ref = departureMillis ?: System.currentTimeMillis()
         val iso = DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(ref).truncatedTo(ChronoUnit.SECONDS))
-        val url = "$BASE/plan?fromPlace=$startLat,$startLon&toPlace=$destLat,$destLon" +
-            "&time=${enc(iso)}&arriveBy=false&maxPreTransitTime=1800&maxPostTransitTime=1800" +
-            "&numItineraries=10$modes"
+        fun plan(maxWalkSeconds: Int, count: Int): List<TransitConnection> {
+            val url = "$BASE/plan?fromPlace=$startLat,$startLon&toPlace=$destLat,$destLon" +
+                "&time=${enc(iso)}&arriveBy=false&maxPreTransitTime=$maxWalkSeconds&maxPostTransitTime=1800" +
+                "&numItineraries=$count$modes"
+            return MotisPlanParser.parse(httpGet(url, timeoutMs = 15_000), destName, destLat, destLon, ref)
+        }
 
-        val parsed = MotisPlanParser.parse(httpGet(url, timeoutMs = 15_000), destName, destLat, destLon, ref)
+        var parsed = plan(maxWalkSeconds = 1800, count = 10)
+        // Der Routenplaner lässt "kurz laufen + Umstieg" weg, wenn man für die direkte Verbindung nicht früher
+        // los muss, egal wie weit man dafür läuft. Dann gezielt nach Haltestellen in der Nähe fragen.
+        if (MotisPlanParser.startsWithLongWalk(parsed)) {
+            val nearer = runCatching { plan(maxWalkSeconds = 600, count = 5) }
+                // Beim Nachladen melden, sonst gälte die gewählte Verbindung als entfallen.
+                .getOrElse { if (refresh) throw it else emptyList() }
+            parsed = MotisPlanParser.addMissing(parsed, nearer)
+        }
         // Ausdrücklich gewünschtes Verkehrsmittel: Fußweg nur, wenn es sonst nichts gibt.
         val list = if (preferredMode == null) parsed else parsed.filter { !it.isWalkOnly }.ifEmpty { parsed }
         list.ifEmpty { listOf(MotisPlanParser.directWalk(startLat, startLon, destName, destLat, destLon, ref)) }

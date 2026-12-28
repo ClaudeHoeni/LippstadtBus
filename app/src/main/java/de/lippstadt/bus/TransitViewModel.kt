@@ -616,7 +616,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     var delaysUpdatedAt by mutableStateOf<String?>(null)
         private set
 
-    private suspend fun fetchRoute(r: RouteRequest) = TransitApi.fetchConnections(
+    private suspend fun fetchRoute(r: RouteRequest, refresh: Boolean = false) = TransitApi.fetchConnections(
         // Direkt ab Standort: der Routenplaner wählt die beste Haltestelle inkl. Fußweg selbst.
         // Vorher wurde erst separat die nächste Haltestelle gesucht (langsam, oft schlechtere Route).
         startLat = r.loc.lat,
@@ -625,7 +625,8 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         destLon = r.dest.lon,
         destName = r.dest.name,
         preferredMode = r.mode,
-        departureMillis = r.departureMillis
+        departureMillis = r.departureMillis,
+        refresh = refresh
     )
 
     /**
@@ -638,7 +639,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         if (isLoading || active.isWalkOnly || active.arrivalMillis < System.currentTimeMillis()) return
         val hadRail = railOptions.isNotEmpty()
         val fresh = try {
-            fetchRoute(request)
+            fetchRoute(request, refresh = true)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
