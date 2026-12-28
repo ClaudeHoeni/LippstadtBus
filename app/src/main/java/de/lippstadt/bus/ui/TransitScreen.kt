@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import de.lippstadt.bus.SystemActions
 import de.lippstadt.bus.TransitViewModel
+import de.lippstadt.bus.data.CompassFilter
 import de.lippstadt.bus.data.NavTarget
 import de.lippstadt.bus.data.RouteLegInfo
 import de.lippstadt.bus.data.TransitConnection
@@ -85,7 +87,6 @@ import de.lippstadt.bus.data.firstStepText
 import de.lippstadt.bus.data.firstWalkBearing
 import de.lippstadt.bus.data.formatDistance
 import de.lippstadt.bus.data.transferLabel
-import kotlin.math.abs
 
 private val QUICK_QUERIES = listOf("Nächste Haltestelle", "Zum Bahnhof", "Bäckerei", "Apotheke", "Supermarkt")
 
@@ -254,21 +255,26 @@ fun TransitScreen(vm: TransitViewModel, voiceTrigger: Int) {
             )
 
             vm.availableUpdate?.let { upd ->
-                DarkCard(contentPadding = PaddingValues(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            SectionLabel("Update verfügbar", AppColors.Pink)
-                            VSpace(4.dp)
-                            Text(upd.title, style = MaterialTheme.typography.bodyMedium, color = AppColors.Text)
-                        }
-                        Pill(
-                            text = if (vm.isUpdating) "Lädt …" else "Installieren",
-                            onClick = { vm.installUpdate() },
-                            filled = true,
-                            color = AppColors.Pink,
-                            enabled = !vm.isUpdating
-                        )
+                // Die ganze Karte ist der Knopf
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(AppColors.Pink)
+                        .clickable(enabled = !vm.isUpdating, role = Role.Button) { vm.installUpdate() }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        SectionLabel("Update verfügbar", AppColors.Background)
+                        VSpace(4.dp)
+                        Text(upd.title, style = MaterialTheme.typography.bodyMedium, color = AppColors.Background)
                     }
+                    Text(
+                        if (vm.isUpdating) "Lädt …" else "Installieren",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AppColors.Background
+                    )
                 }
             }
 
@@ -663,6 +669,7 @@ internal fun rememberDeviceAzimuth(): Float? {
         if (sm == null || sensor == null) {
             onDispose { }
         } else {
+            val filter = CompassFilter()
             val rot = FloatArray(9)
             val orientation = FloatArray(3)
             @Suppress("DEPRECATION")
@@ -679,9 +686,7 @@ internal fun rememberDeviceAzimuth(): Float? {
                     SensorManager.getRotationMatrixFromVector(rot, event.values)
                     SensorManager.getOrientation(rot, orientation)
                     val deg = (Math.toDegrees(orientation[0].toDouble()).toFloat() + rotationOffset + 360f) % 360f
-                    val prev = azimuth
-                    // Nur bei spürbarer Änderung neu zeichnen (spart Recompositions)
-                    if (prev == null || abs(angleDiff(prev, deg)) > 1.5f) azimuth = deg
+                    azimuth = filter.update(deg, event.timestamp)
                 }
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
             }
@@ -691,8 +696,6 @@ internal fun rememberDeviceAzimuth(): Float? {
     }
     return azimuth
 }
-
-private fun angleDiff(a: Float, b: Float): Float = ((b - a + 540f) % 360f) - 180f
 
 /** Wohin der Kompass-Pfeil zeigt: erste Gehrichtung (wie auf der Karte) oder Luftlinie zu Ziel/Haltestelle. */
 private enum class ArrowMode { WALK, DEST, STOP }
