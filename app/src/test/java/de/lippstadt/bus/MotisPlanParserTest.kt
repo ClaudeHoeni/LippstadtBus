@@ -1,6 +1,7 @@
 package de.lippstadt.bus
 
 import de.lippstadt.bus.data.MotisPlanParser
+import de.lippstadt.bus.data.TransitConnection
 import de.lippstadt.bus.data.buildSpokenSummary
 import de.lippstadt.bus.data.delayLabel
 import de.lippstadt.bus.data.distanceMeters
@@ -124,6 +125,63 @@ class MotisPlanParserTest {
         val b = MotisPlanParser.parse(plan("2026-11-23T08:07:00Z"), "Ziel", 52.46, 13.37, ref, berlin)
         assertTrue(b.first().isWalkOnly)
         assertEquals(950, b.first().totalWalkMeters)
+    }
+
+    /** Verbindung mit Ankunft in Minuten nach [ref]. */
+    private fun conn(name: String, arrival: Int, transfers: Int, walk: Int, walkOnly: Boolean = false) =
+        MotisPlanParser.directWalk(51.67, 8.34, "Ziel", 51.68, 8.34, ref, berlin).copy(
+            summaryLines = name, arrivalMillis = ref + arrival * 60_000L,
+            transfersCount = transfers, totalWalkMeters = walk, isWalkOnly = walkOnly
+        )
+
+    private fun order(vararg c: TransitConnection) =
+        MotisPlanParser.sortConnections(c.toList()).map { it.summaryLines }
+
+    @Test
+    fun muchLessWalkingBeatsDirectConnection() {
+        // Erlenstraße -> Hauptfriedhof: C2+C5 statt 1,5 km Fußweg zum Bahnhof
+        assertEquals(listOf("C2 → C5", "C5"), order(conn("C5", 40, 0, 1500), conn("C2 → C5", 40, 1, 300)))
+    }
+
+    @Test
+    fun directConnectionWinsWhenWalkingIsSimilar() {
+        assertEquals(listOf("C5", "C2 → C5"), order(conn("C2 → C5", 40, 1, 300), conn("C5", 40, 0, 700)))
+    }
+
+    @Test
+    fun clearlyEarlierArrivalBeatsLessWalking() {
+        assertEquals(listOf("C5", "C2 → C5"), order(conn("C2 → C5", 45, 1, 300), conn("C5", 40, 0, 1500)))
+    }
+
+    @Test
+    fun walkOnlyStaysOrderedByArrival() {
+        assertEquals(
+            listOf("C5", "Fußweg", "C2 → C5"),
+            order(conn("C2 → C5", 43, 1, 300), conn("Fußweg", 42, 0, 2000, walkOnly = true), conn("C5", 40, 0, 1500))
+        )
+    }
+
+    @Test
+    fun longWalkToFirstStopAsksForNearerStop() {
+        fun first(walkMinutes: Int) = MotisPlanParser.parse(json, "Ziel", 51.7, 8.7, ref, berlin).map { c ->
+            c.copy(legs = c.legs.mapIndexed { i, l -> if (i == 0) l.copy(durationMinutes = walkMinutes) else l })
+        }
+        assertTrue(MotisPlanParser.startsWithLongWalk(first(22)))
+        assertFalse(MotisPlanParser.startsWithLongWalk(first(4)))
+        // Reiner Fußweg ist schon am schnellsten: keine zweite Abfrage
+        assertFalse(MotisPlanParser.startsWithLongWalk(listOf(conn("Fußweg", 22, 0, 1500, walkOnly = true))))
+        assertFalse(MotisPlanParser.startsWithLongWalk(emptyList()))
+    }
+
+    @Test
+    fun addMissingSkipsKnownJourneysAndSorts() {
+        val known = MotisPlanParser.parse(json, "Ziel", 51.7, 8.7, ref, berlin)
+        val farWalk = known.map { it.copy(totalWalkMeters = 1500) }
+        val nearer = MotisPlanParser.parse(json.replace("\"C1\"", "\"C2\""), "Ziel", 51.7, 8.7, ref, berlin)
+        assertEquals(
+            listOf("C2 → RB89", "C1 → RB89"),
+            MotisPlanParser.addMissing(farWalk, known + nearer).map { it.summaryLines }
+        )
     }
 
     @Test

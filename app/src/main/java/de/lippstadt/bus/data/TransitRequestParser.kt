@@ -453,6 +453,8 @@ fun parseNaturalTransitRequest(
     if (poi != null) {
         val afterKeyword = destPhrase.substring(poi.keywordEnd).trim()
         val anchorRaw = ANCHOR.find(afterKeyword)?.groupValues?.get(1)?.trim()
+            // "Friedhof Cappel" wie "Friedhof in Cappel"
+            ?: afterKeyword.takeIf { poi.category.mainName != null }
         val anchorPlace = anchorRaw
             ?.takeUnless { NEARBY.matches(it) }
             ?.let { cleanPlaceArticle(it) }
