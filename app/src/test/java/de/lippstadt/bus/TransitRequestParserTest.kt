@@ -176,4 +176,14 @@ class TransitRequestParserTest {
         assertTrue(parse("Ich möchte zur nächsten Haltestelle").poiCategory!!.isTransitStopSearch)
         assertTrue(parse("Haltestelle in der Nähe").poiCategory!!.isTransitStopSearch)
     }
+
+    @Test
+    fun cemeteryWithPlaceName() {
+        for (q in listOf("Friedhof Cappel", "Friedhof in Cappel", "Wie komme ich zum Friedhof Cappel?")) {
+            assertEquals(q, "Cappel", parse(q).poiAnchorPlace)
+        }
+        for (q in listOf("Friedhof", "Hauptfriedhof", "Friedhof in der Nähe", "Friedhof hier")) {
+            assertNull(q, parse(q).poiAnchorPlace)
+        }
+    }
 }
